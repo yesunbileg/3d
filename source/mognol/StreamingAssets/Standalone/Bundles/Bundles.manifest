@@ -1,0 +1,452 @@
+ManifestFileVersion: 0
+CRC: 2426934328
+AssetBundleManifest:
+  AssetBundleInfos:
+    Info_0:
+      Name: base
+      Dependencies:
+        Dependency_0: aldaengine
+    Info_1:
+      Name: basespringfield
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneothers
+        Dependency_2: aldaengine
+    Info_2:
+      Name: basegrindcity
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_3:
+      Name: basecityofsun
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: aldaengine
+    Info_4:
+      Name: basenorthtown
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_5:
+      Name: woodlands
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneitems
+        Dependency_2: aldaengine
+    Info_6:
+      Name: springfield
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: nonsceneitems
+        Dependency_3: aldaengine
+    Info_7:
+      Name: grindcity
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: aldaengine
+    Info_8:
+      Name: cityofsun
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: nonsceneitems
+        Dependency_5: aldaengine
+    Info_9:
+      Name: northtown
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: nonsceneitems
+        Dependency_6: nonsceneweaponswoodlands
+        Dependency_7: aldaengine
+    Info_10:
+      Name: void
+      Dependencies:
+        Dependency_0: base
+    Info_11:
+      Name: nonsceneenemiesnorthtown
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basecityofsun
+        Dependency_3: basenorthtown
+        Dependency_4: aldaengine
+    Info_12:
+      Name: nonsceneenemiescityofsun
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basecityofsun
+        Dependency_3: aldaengine
+    Info_13:
+      Name: nonsceneenemiesspringfield
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_14:
+      Name: nonsceneenemieswoodlands
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_15:
+      Name: nonsceneitems
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_16:
+      Name: nonsceneothers
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneweaponswoodlands
+        Dependency_2: aldaengine
+    Info_17:
+      Name: nonsceneweaponsnorthtown
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: nonsceneweaponswoodlands
+        Dependency_3: aldaengine
+    Info_18:
+      Name: nonsceneweaponscityofsun
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basecityofsun
+        Dependency_3: nonsceneweaponswoodlands
+        Dependency_4: aldaengine
+    Info_19:
+      Name: nonsceneweaponsspringfield
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: nonsceneweaponswoodlands
+        Dependency_3: aldaengine
+    Info_20:
+      Name: nonsceneweaponswoodlands
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_21:
+      Name: woodlandsacehome
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneweaponswoodlands
+        Dependency_2: aldaengine
+    Info_22:
+      Name: woodlandsbanditsshelter
+      Dependencies:
+        Dependency_0: base
+    Info_23:
+      Name: woodlandsbiosecfront
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneitems
+    Info_24:
+      Name: woodlandsbiosecin
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_25:
+      Name: woodlandsoldhouse
+      Dependencies:
+        Dependency_0: base
+    Info_26:
+      Name: woodlandsoldwoodlands
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: nonsceneitems
+        Dependency_2: aldaengine
+    Info_27:
+      Name: woodlandsroadwoodlands
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_28:
+      Name: woodlandsshootingrange
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_29:
+      Name: woodlandsdestroyedfactory
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: aldaengine
+    Info_30:
+      Name: springfieldairport
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_31:
+      Name: springfieldbiosecin2
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_32:
+      Name: springfieldeastside
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_33:
+      Name: springfieldfiveavenue
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_34:
+      Name: springfieldgasstation
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_35:
+      Name: springfieldnormanfarm
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_36:
+      Name: springfieldquarry
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: nonsceneweaponswoodlands
+        Dependency_3: aldaengine
+    Info_37:
+      Name: springfieldradiotower
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: nonsceneweaponswoodlands
+        Dependency_3: aldaengine
+    Info_38:
+      Name: springfieldroadspringfield
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_39:
+      Name: springfieldsewers
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: aldaengine
+    Info_40:
+      Name: grindcityforest
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basegrindcity
+    Info_41:
+      Name: cityofsundesert
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: nonsceneweaponswoodlands
+        Dependency_5: aldaengine
+    Info_42:
+      Name: cityofsuntrainstation
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: nonsceneweaponswoodlands
+        Dependency_5: aldaengine
+    Info_43:
+      Name: cityofsuncemetery
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_44:
+      Name: cityofsunchurch
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: nonsceneothers
+        Dependency_5: nonsceneweaponswoodlands
+    Info_45:
+      Name: cityofsunbiosecin3
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_46:
+      Name: cityofsunfieldsofsolarpanels
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_47:
+      Name: cityofsundam
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_48:
+      Name: cityofsunroad
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: aldaengine
+    Info_49:
+      Name: cityofsunabandonedfactory
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: nonsceneothers
+        Dependency_5: nonsceneweaponswoodlands
+        Dependency_6: aldaengine
+    Info_50:
+      Name: northtownroad
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: nonsceneothers
+        Dependency_6: aldaengine
+    Info_51:
+      Name: northtownwinterforest
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: aldaengine
+    Info_52:
+      Name: northtownshelter
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: nonsceneweaponswoodlands
+        Dependency_6: aldaengine
+    Info_53:
+      Name: northtowntunnel
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: aldaengine
+    Info_54:
+      Name: northtownnuclearpowerplant
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: aldaengine
+    Info_55:
+      Name: northtownmilitarybase
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: aldaengine
+    Info_56:
+      Name: northtownprison
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+    Info_57:
+      Name: northtownspacecenter
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+    Info_58:
+      Name: northtowndeadzone
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: nonsceneweaponswoodlands
+        Dependency_6: aldaengine
+    Info_59:
+      Name: northtowntransportship
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+    Info_60:
+      Name: northtownbiosec4
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: aldaengine
+    Info_61:
+      Name: northtowncastle
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+        Dependency_5: nonsceneweaponswoodlands
+        Dependency_6: aldaengine
+    Info_62:
+      Name: northtownmountainhotel
+      Dependencies:
+        Dependency_0: base
+        Dependency_1: basespringfield
+        Dependency_2: basegrindcity
+        Dependency_3: basecityofsun
+        Dependency_4: basenorthtown
+    Info_63:
+      Name: aldaengine
+      Dependencies: {}

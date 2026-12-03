@@ -1,0 +1,157 @@
+ManifestFileVersion: 0
+CRC: 3851501981
+Hashes:
+  AssetFileHash:
+    serializedVersion: 2
+    Hash: f07716683f7ca6b2419102bf4aac47b1
+  TypeTreeHash:
+    serializedVersion: 2
+    Hash: 8e77062075b1c7539e8dfc52923c6765
+HashAppended: 0
+ClassTypes:
+- Class: 1
+  Script: {instanceID: 0}
+- Class: 4
+  Script: {instanceID: 0}
+- Class: 21
+  Script: {instanceID: 0}
+- Class: 23
+  Script: {instanceID: 0}
+- Class: 33
+  Script: {instanceID: 0}
+- Class: 43
+  Script: {instanceID: 0}
+- Class: 48
+  Script: {instanceID: 0}
+- Class: 200
+  Script: {instanceID: 0}
+SerializeReferenceClassIdentifiers: []
+Assets:
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAOLambertWrapLAVA.shader
+- Assets/AldaEngine/Shaders/UI/UIGrayscale.shader
+- Assets/AldaEngine/Shaders/Particles/ParticleAdditiveAnimBlend.shader
+- Assets/Resources/ShadersCollection.shadervariants
+- Assets/AldaEngine/Shaders/Effects/UnlitTextureCutout.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveCutoutEmissiveBlinking.shader
+- Assets/_Sources/Shaders/Standalone/WzUnlitColorNoFog.shader
+- Assets/_Sources/Shaders/Standalone/WzMuzzle.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTriplanarOnlyTop.shader
+- Assets/AldaEngine/Others/Primitives/Sphere.fbx
+- Assets/AldaEngine/Shaders/Effects/AoShadow.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeOneOne.shader
+- Assets/AldaEngine/Shaders/Effects/RGBAFlicker.shader
+- Assets/AldaEngine/Shaders/UnlitColor.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreDiffuseCutoutWindCullOff.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtAOLambertWrapMatrixSHOP.shader
+- Assets/AldaEngine/Others/Primitives/Plane.fbx
+- Assets/_Sources/Shaders/Standalone/WzLaser.shader
+- Assets/AldaEngine/Shaders/OnTop/UnlitTextureOnTop.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeCaustics.shader
+- Assets/_Sources/Shaders/Standalone/WzZombieBloodShader.shader
+- Assets/_Sources/Shaders/Standalone/WzMindRoom.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAOMatrix.shader
+- Assets/_Sources/Shaders/Standalone/WzGenericChar.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeBlendWaterShaderReflective.shader
+- Assets/AldaEngine/Shaders/Skybox/Skybox.shader
+- Assets/AldaEngine/Shaders/Effects/CodeMinigame.shader
+- Assets/AldaEngine/Shaders/Effects/DecalEmissiveBlinking.shader
+- Assets/_Sources/Shaders/Standalone/WzCuttersNoDissolve.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTerrainNight.shader
+- Assets/AldaEngine/Others/Primitives/Quad.fbx
+- Assets/_Sources/Shaders/Standalone/WzCoreDiffuseCutoutWind.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseShadowClampingVertexColor.shader
+- Assets/AldaEngine/Shaders/Effects/BulletTrail.shader
+- Assets/_Sources/Shaders/Standalone/WzUnlitTextureVertexColorCullOff.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseShadowClampingEmissive.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeNoTransparency.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseEmissiveFadeBlinking.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAOLambertWrapTron.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarAO.shader
+- Assets/_Sources/Shaders/Standalone/WzParticleAlphaBlended.shader
+- Assets/_Sources/Shaders/Standalone/WzScroll.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolve.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveCutoutShadowClamping.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtSHOPAO.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarNight.shader
+- Assets/_Sources/Shaders/Standalone/WzScroll2LayersMultiplicativeBlendWaterShaderReflective.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseEmissiveFade.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuse.shader
+- Assets/_Sources/Shaders/Standalone/WzAntsColony.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreDiffuseCutout.shader
+- Assets/AldaEngine/Shaders/Effects/AnimtextureBackground.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseFade.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseTransparent.shader
+- Assets/_Sources/Shaders/Standalone/WzDecal.shader
+- Assets/AldaEngine/Shaders/Effects/Battery.shader
+- Assets/_Sources/Shaders/Standalone/WzMortar.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAONOFOG.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeBlendWaterShaderSpecular.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtSHOPAOLava.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveCutoutEmissive.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseDissolveSlider.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseCubemapTransparentCullOff.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseCubemapTransparentCullOff.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseCubemapTransparentSrcAlphaOne.shader
+- Assets/AldaEngine/Shaders/Particles/ParticlePremultiplyBlendCullOff.shader
+- Assets/_Sources/Shaders/Standalone/WzIronCleaner.shader
+- Assets/_Sources/Shaders/Standalone/WzSwamp.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseCutout.shader
+- Assets/AldaEngine/Shaders/Particles/ParticleAlphaBlendAnimBlend.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtAOLambertWrap.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTransparent.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveCutoutShadowClampingDuna.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseEmissiveRim.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseCubemapTransparentCullOffGLASS.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarCullOff.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseDissolveCutoutScrollUV4.shader
+- Assets/AldaEngine/Shaders/Effects/ZoneFog.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveSlider.shader
+- Assets/AldaEngine/Shaders/Effects/TextureAnimationScroll.shader
+- Assets/AldaEngine/Others/Primitives/Cube.fbx
+- Assets/_Sources/Shaders/Standalone/WzCoreWarNoFog.shader
+- Assets/_Sources/Shaders/Standalone/WzUnlitColor.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseDissolveNoWrap.shader
+- Assets/AldaEngine/Shaders/UnlitTextureCutout.shader
+- Assets/AldaEngine/Shaders/Effects/FakeLightFog.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAOLambertWrap.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAOSHOP.shader
+- Assets/AldaEngine/Shaders/Core/Diffuse.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtAOLambertWrapTronSHOP.shader
+- Assets/AldaEngine/Shaders/Particles/ParticleAdditive.shader
+- Assets/_Sources/Shaders/Standalone/WzUnlitTextureCutoutVertexColor.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreDiffuseCutoutCullOff.shader
+- Assets/AldaEngine/Shaders/Effects/TrainSignalization.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseCubemapTransparentCrane.shader
+- Assets/AldaEngine/Shaders/Skybox/SkydoomNoFog.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeBlendWaterShaderReflectiveCaustics.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeBlendWaterShaderGLSL2.shader
+- Assets/_Sources/Shaders/Standalone/WzUFORoom.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWar.shader
+- Assets/_Sources/Shaders/Standalone/WzPlant.shader
+- Assets/_Sources/Shaders/Standalone/WzPuddle.shader
+- Assets/AldaEngine/Shaders/Effects/FakeLight.shader
+- Assets/AldaEngine/Shaders/Effects/Distortion.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTerrainVertexColor.shader
+- Assets/_Sources/Shaders/Standalone/WzDiscoRoom.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseCubemap.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTriplanar.shader
+- Assets/AldaEngine/Shaders/Skybox/SkyboxUnlit.shader
+- Assets/_Sources/Shaders/Standalone/WzGunshineEmissiveAO.shader
+- Assets/Plugins/TextMesh Pro/Resources/Shaders/TMP_SDF.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeBlendWaterShaderReflectiveCausticsAlphaMaskedHeightmap.shader
+- Assets/AldaEngine/Shaders/Effects/Christmas.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarBlinking.shader
+- Assets/AldaEngine/Shaders/Particles/ParticlePremultiplyBlend.shader
+- Assets/_Sources/Shaders/Standalone/WzSracky.shader
+- Assets/Plugins/TextMesh Pro/Resources/Shaders/TMP_SDF-Mobile.shader
+- Assets/AldaEngine/Shaders/UI/RageScreen.shader
+- Assets/AldaEngine/Shaders/Particles/ParticleAlphaBlend.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2LayersMultiplicativeGeometry.shader
+- Assets/AldaEngine/Shaders/Effects/Scroll2Layers.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseEmissive.shader
+- Assets/AldaEngine/Shaders/Core/DiffuseCubemapTransparent.shader
+- Assets/_Sources/Shaders/Standalone/WzCoreWarTerrain.shader
+- Assets/_Sources/Shaders/Standalone/WzDiffuseShadowClamping.shader
+- Assets/AldaEngine/Shaders/OnTop/WeaponOnTopDirtAOLambertWrapChristmasSHOP.shader
+- Assets/AldaEngine/Shaders/Effects/Zone.shader
+Dependencies: []
