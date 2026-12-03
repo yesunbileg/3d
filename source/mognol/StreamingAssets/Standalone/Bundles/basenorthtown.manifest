@@ -1,0 +1,713 @@
+ManifestFileVersion: 0
+CRC: 2599727623
+Hashes:
+  AssetFileHash:
+    serializedVersion: 2
+    Hash: d19c342d7662104d3493f91185b093e3
+  TypeTreeHash:
+    serializedVersion: 2
+    Hash: ae7e8fd7fb931908dc26338ca8cb5b2c
+HashAppended: 0
+ClassTypes:
+- Class: 1
+  Script: {instanceID: 0}
+- Class: 4
+  Script: {instanceID: 0}
+- Class: 21
+  Script: {instanceID: 0}
+- Class: 23
+  Script: {instanceID: 0}
+- Class: 28
+  Script: {instanceID: 0}
+- Class: 33
+  Script: {instanceID: 0}
+- Class: 41
+  Script: {instanceID: 0}
+- Class: 43
+  Script: {instanceID: 0}
+- Class: 48
+  Script: {instanceID: 0}
+- Class: 64
+  Script: {instanceID: 0}
+- Class: 65
+  Script: {instanceID: 0}
+- Class: 74
+  Script: {instanceID: 0}
+- Class: 89
+  Script: {instanceID: 0}
+- Class: 90
+  Script: {instanceID: 0}
+- Class: 91
+  Script: {instanceID: 0}
+- Class: 95
+  Script: {instanceID: 0}
+- Class: 108
+  Script: {instanceID: 0}
+- Class: 114
+  Script: {fileID: 11500000, guid: 48abda5043bf3cb40afa6b2e91594347, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: a1d3d5a0c460fdd478ea76e78e9fe94e, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 1e3fdca004f2d45fe8abbed571a8abd5, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 6eeb5dc026fdf4b488bc7ae0138ab719, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: c72c3161dfbfc8d47aba27a6891c7a39, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: cc40ec8104aa404bad617a103ef5b75a, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 983d17c1d441e7143bebbe304c0e50f2, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 42a779c100c641b89db0ad7141399398, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 975f0d1249b70714a9a52b1f150a7034, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 09bf7532303fa3247bb7957c83cf1c13, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: c739bf32fa7d3814489eeedddf34116d, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: d6fa2d92fc1b3f34da284357edf89c3b, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 76ae0223ea6346647804f23feb503df6, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 936338435a5d99f469539f52c9509911, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 15b6679336c128b459f37ee207e8c880, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 69a4fd93af695084c87fdf889c2eeac7, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: c81ff0a33739053429a218544d138539, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: cef463a36259f0c41a610743a08fa5b0, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: f6d504a338a27ed49991b7ea1bfe8632, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 1edc34c4766340c4b8a4f9da986435c7, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: dea980c53b12e114f9227ce84cb8f9a9, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 35e95dc5ff2b64380880dd7ac5922847, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: bf0d881642f705042ba31eb7eb72592a, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 7483ee26eebe4fb44a176d6da58c6379, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: ab291d472a0a0e64c864b3e33f9ddc30, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 80c490d7485c93e4986dac0287eaa053, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: f1ae3f287f55eae49a9dcef17d775908, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 6e6dc26868ad3fa43882bb70636bdc34, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: bf28dd1a4434b7642b0351edee6e59b0, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 98fc413a82436ad4fbb938664c11bf48, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: e26e31fa6d1ec4443812bcf0ff1375f7, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 32bd1fac97f15b146801b46bad7de4a4, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 14336cdc8453b5b4dae55299e0937306, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 065d7dec6db7d1f40aab59aa3f39ad6f, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 15b4930d7ea534d4f8bccdf753932140, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: e32b5fdd87db6a143a4d0c1e9ad36996, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: c072914ec8a2f9a428f5b2bb0bd83e4e, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 0e02ac8f66d5a784dbdd013fd0a54048, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 44b83eafd86250c4ba1dcaebef5d2513, type: 3}
+- Class: 114
+  Script: {fileID: 11500000, guid: 5b71ad40e238046238f9b0c6f33c3791, type: 3}
+- Class: 115
+  Script: {instanceID: 0}
+- Class: 134
+  Script: {instanceID: 0}
+- Class: 135
+  Script: {instanceID: 0}
+- Class: 136
+  Script: {instanceID: 0}
+- Class: 137
+  Script: {instanceID: 0}
+- Class: 198
+  Script: {instanceID: 0}
+- Class: 199
+  Script: {instanceID: 0}
+- Class: 205
+  Script: {instanceID: 0}
+- Class: 208
+  Script: {instanceID: 0}
+- Class: 213
+  Script: {instanceID: 0}
+- Class: 220
+  Script: {instanceID: 0}
+- Class: 221
+  Script: {instanceID: 0}
+- Class: 687078895
+  Script: {instanceID: 0}
+SerializeReferenceClassIdentifiers: []
+Assets:
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Car_Cap_01.fbx
+- Assets/_Sources/Textures/Game/Octomander/Octomander_Emissive.png
+- Assets/_Sources/Models/Buildings/Ardens/SecretFacility/Prop/Facility_WallTable_01.fbx
+- Assets/_Store/PolygonHeist/Model/SM_Prop_RopeBarrier_Pole_02.fbx
+- Assets/_Store/PolygonAdventure/Models/SM_Env_TreeDead_02_Snow.fbx
+- Assets/_Sources/Materials/Characters/Enemies/Soldiers/WzSoldiersDissolveBlood.mat
+- Assets/_Store/PolygonWar/Models/SM_Env_Flag_Wall_02_USA.fbx
+- Assets/Testing/Daniel/Spider/Spider_Egg_Destroyed_00.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/Cutter_Flamethrower/Animations/bodyFlamethrower_crouchHolster.FBX
+- Assets/_Prefabs/Game/Skyboxes/Skyline_NorthTown.prefab
+- Assets/_Prefabs/Game/Vehicles/Old_Wreck_Mustang.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Floor_Concrete_Rust_Open_01.fbx
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Props/SM_Prop_Crate_Large_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Bathtub_01.fbx
+- Assets/_Sources/Animator/Enemies/Charge/ZombieBear.overrideController
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/MissNature/Miss_Nature_Attack01.FBX
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Item_Soap_02.prefab
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_BenchSeat_01.fbx
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_Corner_02_COLLIDER.FBX
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_AttackRun.FBX
+- Assets/_Sources/Characters/Joan_RIG.fbx
+- Assets/_Sources/Materials/Characters/Enemies/ZombieSpider/WzZombieSpider.mat
+- Assets/_Sources/Animations/Game/SceneObjects/A_ShelterDoorOpen.anim
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieRat/Animations/ZombieRat_run.FBX
+- Assets/_Sources/Materials/Unlit/WzUnlitGreen.mat
+- Assets/_Sources/Models/Vehicles/HelicopterUH_1D_COLLIDER.fbx
+- Assets/_Prefabs/Game/Catacombs/Wall_Generic_02.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_RoadPiece_Damaged_04.prefab
+- Assets/_Sources/Models/Primitives/Cube_NoNormals.FBX
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Props/SM_Prop_Overhang_01.prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Book_Group_05 1.prefab
+- Assets/_Prefabs/Game/NorthTown/HydraulicScissors_Right (1).prefab
+- Assets/_Prefabs/Game/Ardens/Env_RiverSide_Snow_Corner_01.prefab
+- Assets/_Sources/Characters/Dominic_RIG.FBX
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_Straight_Winter_01_Nor.prefab
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_Straight_End_Winter_01_Nor.fbx
+- Assets/_Prefabs/Game/Props/Bread.prefab
+- Assets/_Sources/Materials/Terrains/WzIceberg.mat
+- Assets/_Sources/Animations/Game/Entrance/A_VaultBiosecOpen.anim
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_Tunnel_Corner_A.prefab
+- Assets/_Prefabs/Game/Ardens/ArdensWaterBig.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wall_Metal_Door_x2_01.fbx
+- Assets/_Prefabs/Game/Ardens/Env_RiverSide_Stairs_Snow.prefab
+- Assets/_Prefabs/Game/Props/Fish.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Ceiling_Concrete_01.fbx
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Book_Group_02 (1).prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Revil/Boss_Revil_Attack03.FBX
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Straight_02.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Road_Snow_Corner_01.prefab
+- Assets/_Store/PolygonHeist/Prefab/Props/SM_Prop_Desk_02 1.prefab
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieRat/Animations/ZombieRat_attack.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wall_Curved_End_Concrete_Door_x2_01.fbx
+- Assets/_Sources/Models/Props/SM_Prop_Sign_Shelter_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_BodyBag_Pile_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Env_StormCanal_Corner_01_COLLIDER.fbx
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Chemical_05.prefab
+- Assets/_Prefabs/Game/Props/SM_Prop_Bottle_03 (5).prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Stereo_Speaker_Tall_01 1.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Floor_05.prefab
+- Assets/_Store/PolygonHeist/Model/SM_Item_Mask_WeldersMask_01.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Desk_01.prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Book_Group_04 1.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Yeti/Animations/BossYeti_Run.FBX
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_HunterNorthtown.prefab
+- Assets/Testing/Daniel/WzMissNaturePoison.mat
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wall_Concrete_x2_01.fbx
+- Assets/_Sources/Models/Ardens/Env_Ardens_Tunnel_Corner_A_GodRay.fbx
+- Assets/_Prefabs/Game/Ardens/ArdensWater.prefab
+- Assets/_Sources/Materials/Skybox/WzSkydomeSNOWFog.mat
+- Assets/_Sources/Materials/Characters/GenericChars/WzCharHunterNorthtown.mat
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_ShopCounter_02.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Stairs_Double_01.fbx
+- Assets/_Store/PolygonTown/Prefabs/Environment/SM_Env_Fence_Wood_Post_01.prefab
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_Corner_Winter_02_Nor.prefab
+- Assets/_Sources/Models/Ardens/Env_SnowCliff_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Straight_02.fbx
+- Assets/_Store/PolygonBattleRoyale/Prefabs/Characters/Attachments/SM_Chr_Attach_Hat_Cap_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Wall_Quarantine_Gate_01.fbx
+- Assets/_Prefabs/Game/Props/SM_Prop_Bank_Door_01.prefab
+- Assets/_Sources/Models/Ardens/Env_Rock_Snow_01.fbx
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Props/SM_Prop_Crate_04.prefab
+- Assets/_Prefabs/Game/WeaponsForScenes/Projectile/WFS_GUT_50_Arrow.prefab
+- Assets/_Store/PolygonTown/Prefabs/Items/SM_Item_Cutlery_Knife_01.prefab
+- Assets/_Sources/Models/Props/Test_Tube_Empty.fbx
+- Assets/_Prefabs/Particles/FX_Snow.prefab
+- Assets/_Sources/Materials/GUI/WzNumbersRed.mat
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_Medical_Machine_02.fbx
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_T_Winter_01_Nor.fbx
+- Assets/_Store/PolygonHeist/Model/SM_Prop_Computer_Mouse_01.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/Props/SM_Prop_Hanging_Clothes_Line_01.prefab
+- Assets/_Sources/Materials/Water/WzWaterIceberg.mat
+- Assets/_Sources/Models/Ardens/Env_Ardens_Tunnel_Section_A.fbx
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Chemical_02.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wall_Slab_x2_01_Hole.fbx
+- Assets/_Sources/Models/Catacombs/SewerPillar_A.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_ShopFridge_02.prefab
+- Assets/_Store/PolygonHeist/Model/SM_Prop_Desk_02.fbx
+- Assets/_Prefabs/Game/Buildings/Ardens/Facility/Prop/Facility_Computer_Base.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Beam_End_Curved_Concrete_01.fbx
+- Assets/_Prefabs/Game/Catacombs/Bank_Door_02.prefab
+- Assets/_Sources/Models/Catacombs/Wall_Generic_02.fbx
+- Assets/_Store/PolygonWar/Models/SM_Veh_Plane_German_02_Bomb.fbx
+- Assets/Testing/Daniel/Spider/Spider_Egg_Destroyed_01.prefab
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_Cross_Winter_01_Nor.prefab
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Book_Group_03.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Beam_End_Curved_Concrete_01.prefab
+- Assets/_Sources/Cutscenes/Signals/SetPreviousFog.signal
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieRat/Animations/ZombieRat_RIG.FBX
+- Assets/_Sources/Models/Ardens/Env_Mountain_Snow_Background_04.fbx
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_Corner_01_COLLIDER.FBX
+- Assets/_Prefabs/Game/InteractiveObjects/Doors/ShelterDoor(ForMissionTask).prefab
+- Assets/_Sources/Models/Props/Test_Tube.fbx
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Cutlery_Knife_01.fbx
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_WashingLine_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_RIG.FBX
+- Assets/_Sources/Models/Nature/Snowy/SM_Env_TreePine_04_Snow.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/House/SM_Bld_House_Base_Wall_01.prefab
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_House_Wall_02.fbx
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_BookOpen_01 1.prefab
+- Assets/_Sources/Materials/Skybox/WzSkydomeUnlitFogSnow.mat
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Env_RoadPiece_Damaged_01_COLLIDER.fbx
+- Assets/_Sources/Models/Colliders/Nuke_Destroyed_COLLIDER.fbx
+- Assets/_Sources/Models/Vehicles/Old_Wreck_Mustang.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Attack02.FBX
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_T_Winter_01_Nor.prefab
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Prop_Car_Cap_01_COLLIDER.fbx
+- Assets/Resources/Config/Cutscenes/Characters/Adam.asset
+- Assets/Wwise/Resources/Event/F08554DA-AA01-4A74-8AFC-569839965854.asset
+- Assets/_Prefabs/Particles/Explosion_Medium_Pulse.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_Tunnel_Enter.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Lighter_01.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wall_Concrete_x2_01.prefab
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Props/SM_Prop_Medical_Machine_02.prefab
+- Assets/_Prefabs/Game/Props/Test_Tube_Empty.prefab
+- Assets/_Prefabs/Game/NorthTown/SM_Veh_Plane_German_02_Bomb (1).prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Globe_01.fbx
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_RopeBarrier_Pole_14.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Cigarette_Pack_02 1.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Sign_Shop_01.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Floor_01.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_Tunnel_Section_A.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Pylon_Broken_Base_01.prefab
+- Assets/Wwise/Resources/Event/A9E03C46-B17D-427A-8798-EA762C3C42DB.asset
+- Assets/_Store/PolygonCoffeeShop/Prefabs/SM_Prop_Table_01.prefab
+- Assets/_Sources/Models/Catacombs/Wall_Generic_01.fbx
+- Assets/_Store/PolygonTown/Prefabs/Items/SM_Prop_Table_Metal_01.prefab
+- Assets/_Sources/Characters/Nina_RIG.FBX
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Car_Cap_01.prefab
+- Assets/_Store/PolygonPirates/Models/Fish.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Item_Meat_Cooked_01.fbx
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_Straight_End_Winter_01_Nor.prefab
+- Assets/_Prefabs/Game/Props/ShovelSnow_01.prefab
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Props/SM_Prop_Crate_Military_01.prefab
+- Assets/_Sources/Materials/Terrains/WzSnowTerrain.mat
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_ShopFridge_02.fbx
+- Assets/_Sources/Models/Ardens/SM_Env_Cliffs_Background_02.fbx
+- Assets/Testing/Daniel/Spider/Spider_Egg_Destroyed_01.fbx
+- Assets/_Prefabs/Game/Quest/Axe_Static.prefab
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Chemical_05.fbx
+- Assets/_Sources/Characters/Adam_Sick_RIG.FBX
+- Assets/_Store/PolygonHeist/Prefab/Props/SM_Prop_Desk_02.prefab
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Chemical_04.fbx
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Warehouse_PowerBox_01.fbx
+- Assets/_Prefabs/Game/Vehicles/TyreStack.prefab
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Cigarette_Tray_01.fbx
+- Assets/_Sources/Models/Ardens/Env_Snow_Mound_Large_01.fbx
+- Assets/_Sources/Cutscenes/Signals/SetActiveDeactiveGameObject.signal
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Wall_Quarantine_Gate_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_AutoRepair_01.fbx
+- Assets/_Prefabs/Game/Props/SM_Prop_Sign_Shelter_01.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_AutoRepair_01.prefab
+- Assets/_Sources/Materials/GodRays/WzGodRaysBiosecFog.mat
+- Assets/_Prefabs/Game/WeaponsForScenes/Disruptor.prefab
+- Assets/_Prefabs/Characters/Northtown/Adam.prefab
+- Assets/_Store/PolygonTown/Prefabs/Items/SM_Item_Can_02.prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Art_06.prefab
+- Assets/_Store/PolygonFantasyKingdom/Models/Convex/SM_Bld_House_Base_Wall_01_Convex.asset
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Stereo_Speaker_Tall_01.fbx
+- Assets/_Sources/Models/Colliders/Env_Mountain_Snow_Background_04_COLLIDER.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/House/SM_Bld_House_Wall_02.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_MechPart.FBX
+- Assets/_Store/PolygonWar/Prefabs/Environments/SM_Env_Mountains_Snow_01.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_Tunnel_Corner_A_GodRay.prefab
+- Assets/_Sources/Models/Ardens/Env_SnowCliff_Pass_A.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieRat/Animations/ZombieRat_walk.FBX
+- Assets/_Prefabs/Game/NorthTown/HydraulicScissors_Left (2).prefab
+- Assets/_Sources/Animations/Game/SceneObjects/A_ShelterDoorClose.anim
+- Assets/_Store/PolygonTown/Prefabs/Items/SM_Item_Drink_04.prefab
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_Run.FBX
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Pyrotechnician.prefab
+- Assets/_Prefabs/Game/Furniture/CouchPillowCarpet.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Yeti/Animations/BossYeti_Attack03.FBX
+- Assets/_Sources/Models/NorthTown/NorthTown_Spawn02.FBX
+- Assets/Testing/Daniel/Yeti/WzBossYeti.mat
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Art_06.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Pipes_01.fbx
+- Assets/_Sources/Models/Colliders/Env_Road_Snow_Straight_01_COLLIDER.fbx
+- Assets/_Prefabs/Game/Ardens/Env_Crater_Snow_01.prefab
+- Assets/_Sources/Models/Props/Shower_Prop_01.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Book_Group_06.fbx
+- Assets/_Store/PolygonWar/Models/SM_Env_Mountains_Snow_01_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Floor_Stone_01.fbx
+- Assets/_Prefabs/Game/InteractiveObjects/Other/CS_Prop_Container_Small_01_Openable.prefab
+- Assets/Wwise/Resources/Event/CE810F58-274C-47F7-9DFB-22EBC56C65A4.asset
+- Assets/_Store/PolygonFantasyKingdom/Models/Convex/SM_Bld_House_Chimney_Stone_Base_01_Convex.asset
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Dominic.prefab
+- Assets/_Sources/Textures/Game/Cubemap/WzCubemapWinter.exr
+- Assets/_Sources/Animations/Game/Missions/NorQ41/A_HelicopterLooped.anim
+- Assets/_Sources/Textures/Cutscene/Characters/Northtown/Adam.png
+- Assets/_Prefabs/Game/BioSecurityLab/Props/Elektro/ElectroTerminal.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Revil/Boss_Revil_Attack02.FBX
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Chemical_03.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wall_Curved_End_Concrete_01.prefab
+- Assets/_Sources/Materials/Water/WzWaterIcebergBig.mat
+- Assets/_Sources/Models/Buildings/Ardens/SecretFacility/Prop/Facility_Computer_Base.fbx
+- Assets/_Store/PolygonWar/Prefabs/Props/SM_Prop_Flag_Wall_02_USA.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Flat_Hole_01.prefab
+- Assets/_Sources/Characters/Mary_RIG.fbx
+- Assets/_Prefabs/Game/NorthTown/NorthTown_Spawn01.prefab
+- Assets/_Sources/Animator/Enemies/Animal/ZombieRat.controller
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_FridgeDrinks_01.fbx
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_Corner_02.fbx
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_01.fbx
+- Assets/_Store/PolygonFantasyKingdom/Models/Collision/SM_Bld_Stairs_Straight_Wide_Edges_02_Collision.fbx
+- Assets/Wwise/Resources/Event/87B5879F-199D-4AA0-939E-FBF80140200F.asset
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_BenchSeat_01 (3).prefab
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Octomander.prefab
+- Assets/_Sources/Materials/Decals/WzDecalsBlackSmudge.mat
+- Assets/_Prefabs/Game/Ardens/Env_SnowCliff_01.prefab
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Environments/SM_Env_Railing_02.prefab
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_Overhang_01.fbx
+- Assets/_Prefabs/Game/Ardens/SM_Env_Rock_Flat_06.prefab
+- Assets/_Sources/Models/Colliders/Biosec/Doorway_B_COLLIDER.FBX
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_ShopShelf_02.prefab
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Nina_RIG.prefab
+- Assets/_Prefabs/Game/Vehicles/HelicopterUH_1D.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Pipe_01.prefab
+- Assets/_Sources/Animations/Game/Entrance/AC_VaultBiosec.controller
+- Assets/_Prefabs/Game/InteractiveObjects/Doors/Prison_Door(ForMissionTask).prefab
+- Assets/_Prefabs/Particles/DirtyAir_FX.prefab
+- Assets/Wwise/Resources/Event/F23D18E2-70E7-4DB6-A4D1-D3381F851C9C.asset
+- Assets/_Sources/Models/Skyboxes/Skyline/Skyline_NorthTown.FBX
+- Assets/_Sources/Materials/Water/WzWaterIcebergStill.mat
+- Assets/_Sources/Textures/Game/Cubemap/WzCubemapTunnel.exr
+- Assets/_Sources/Materials/Characters/Enemies/Rat/WzRat.mat
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Attack01.FBX
+- Assets/Testing/Daniel/Spider/WzSpiderWebAlpha_02.fbx
+- Assets/_Sources/Cutscenes/Signals/SetFog.signal
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_LargeSign_Popcorn_01.prefab
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Stairs_Snow.fbx
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Soap_01.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_AttackClose.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Corner_Concave_01.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Corner_01.prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_FridgeDrinks_01.prefab
+- Assets/_Sources/Materials/FX/WzGeigerScannerMonitor.mat
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Bathtub_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_RIG.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Straight_01.fbx
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_ShopCounter_02.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Floor_05.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Pipe_End_02.prefab
+- Assets/_Prefabs/Game/Marek-Prefabs/PlantDying.prefab
+- Assets/_Prefabs/Game/Road/Winter/SM_Env_Road_Parking_Winter_01_Nor.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Ladder_Rust_01.prefab
+- Assets/_Prefabs/Game/Quest/NorQ68/CatchedWorm.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wood_Floor_Raised_01.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Snow_Mound_Hill_03.prefab
+- Assets/_Sources/Models/Nature/Snowy/SM_Env_TreeDead_02_Snow_LOD2.fbx
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Art_07 1.prefab
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Chair_Guy_01.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/DeadBodies/SM_Prop_BodyBag_Pile_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Desk_01_COLLIDER.fbx
+- Assets/_Sources/Models/Colliders/SM_Env_Rock_Flat_06_COLLIDER.fbx
+- Assets/_Prefabs/Game/Ardens/Env_RiverSide_Snow_01.prefab
+- Assets/Testing/Daniel/WzHelicopterUH_1D.mat
+- Assets/_Sources/Models/Ardens/Env_IceBlocks.fbx
+- Assets/_Prefabs/Game/Quest/GeigerScanner_Dot.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Revil/Boss_Revil_Idle.FBX
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Floor_Concrete_Rust_Open_01.prefab
+- Assets/_Prefabs/Game/NorthTown/HydraulicScissors_Right (2).prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Lighthouse_01.prefab
+- Assets/_Store/PolygonCity/Prefabs/Props/SM_Prop_Deckchair_02.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wall_Slab_x2_01_Hole.prefab
+- Assets/_Store/PolygonCoffeeShop/Models/SM_Prop_Table_01.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/Wall_Quarantine.prefab
+- Assets/_Sources/Animations/Game/SceneObjects/AC_ShelterDoor.controller
+- Assets/Testing/Daniel/Spider/Spider_Egg.fbx
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_Robotic_Part_01.fbx
+- Assets/_Prefabs/Game/Props/SM_Prop_Security_Monitors_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Dive.FBX
+- Assets/_Prefabs/Game/Others/TopSecretFile.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Ladder_Rust_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Bld_Pylon_Broken_Base_01_COLLIDER.fbx
+- Assets/_Sources/Models/Ardens/Env_Road_Snow_Straight_01.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/Castle/SM_Bld_Castle_Floor_Wood_01.prefab
+- Assets/_Prefabs/Game/Skyboxes/Skybox_NorthTownSnow.prefab
+- Assets/_Sources/Models/Biosec 2.0/Doorway_B.FBX
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Yeti.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_RoadPiece_Damaged_04.fbx
+- Assets/_Sources/Models/Props/ShovelSnow_01.fbx
+- Assets/Testing/Daniel/Yeti/BossYeti_Icicle.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Junk_Shelter_03_Tarp 1.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wall_Curved_End_Concrete_Door_x2_01.prefab
+- Assets/_Prefabs/Game/Buildings/Ardens/Facility/Prop/Facility_WallTable_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Flat_01.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Deckchair_02.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Emerge.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Lighthouse_01_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Straight_01.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Road_Snow_Straight_01.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_BodyBag_Pile_01_COLLIDER.fbx
+- Assets/_Sources/Models/Ardens/SM_Env_Cliffs_Background_02_COLLIDER.FBX
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Mary.prefab
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Bld_Bunker_Wall_Curved_End_Concrete_Door_01_COLLIDER.fbx
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_Corner_01.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Attack03.FBX
+- Assets/_Sources/Materials/House/ChemicalTable/WzChemicalTableLiquid5.mat
+- Assets/_Sources/Materials/Characters/Enemies/Revil/WzBossRevil.mat
+- Assets/_Prefabs/Game/Ardens/SM_Env_TreePine_04_Snow_LOD2.prefab
+- Assets/_Sources/Models/Ardens/Env_Ardens_Tunnel_Enter.fbx
+- Assets/_Sources/Animator/Enemies/Bandits/Garand/HunterMaleGarandNorthtown.overrideController
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/Castle/SM_Bld_Stairs_Straight_Wide_Edges_02.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Scripted/Octomander/Octomander_Idle.FBX
+- Assets/Testing/Daniel/WzOctomanderMechPart.mat
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_Stairs_Straight_Wide_Edges_02.fbx
+- Assets/_Prefabs/Game/Catacombs/SewerPillar_A.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Chemical_03.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Yeti/Animations/BossYeti_Walk.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Pylon_Broken_Base_01.fbx
+- Assets/_Prefabs/Game/Ardens/Env_IceBlocks.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_RoadPiece_Damaged_01.fbx
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Smith.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Corner_Concave_01.prefab
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_Parking_Winter_01_Nor.fbx
+- Assets/_Store/PolygonFantasyKingdom/Models/Convex/SM_Bld_House_Base_Corner_01_Convex.asset
+- Assets/_Sources/Models/Ardens/Env_Snow_Mound_Hill_03.fbx
+- Assets/Testing/Daniel/Spider/WzSpiderWebAlpha_02.prefab
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Chair_Guy_01.prefab
+- Assets/_Sources/Models/Biosec 2.0/BioSec4_Cliff_01.fbx
+- Assets/_Sources/Models/NorthTown/GeigerScanner.FBX
+- Assets/_Prefabs/Game/Terrains/Terrain_10x10_Snow_Core_A.prefab
+- Assets/_Sources/Animations/Game/Missions/NorQ68/AC_CatchedWorm.controller
+- Assets/_Store/PolygonHeist/Prefab/Masks/SM_Item_Mask_WeldersMask_01.prefab
+- Assets/_Prefabs/Game/Catacombs/Wall_Generic_01.prefab
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Env_Railing_02_Pillar.fbx
+- Assets/_Sources/Animations/Game/Miniatures/A_IcicleOnFire.anim
+- Assets/Wwise/Resources/Event/465BA411-F993-42DA-8167-C0AFAE14A9ED.asset
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_ShopShelf_02.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/House/SM_Bld_House_Base_Corner_01.prefab
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_LargeSign_Bottle_01.prefab
+- Assets/_Sources/Models/NorthTown/GeigerScanner_Dot.FBX
+- Assets/_Sources/Models/Vehicles/Old_Wreck_Mustang_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Chemical_02.prefab
+- Assets/_Prefabs/Game/Ardens/ArdensWaterStillVariant.prefab
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Snow_01_COLLIDER.FBX
+- Assets/_Sources/Models/Ardens/Env_Ardens_Tunnel_Enter_COLLIDER.FBX
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_Castle_Floor_Wood_01.fbx
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Prop_Hanging_Clothes_Line_01.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Yeti/Animations/BossYeti_RIG.FBX
+- Assets/_Sources/Models/Colliders/Biosec/BioSec4_Cliff_01_COLLIDER.fbx
+- Assets/Resources/Config/Cutscenes/Characters/Smith.asset
+- Assets/_Prefabs/Game/NorthTown/Pump_Hose (1).prefab
+- Assets/_Prefabs/Characters/Northtown/HeroBittenAlternateReality.prefab
+- Assets/_Sources/Models/Colliders/SM_Env_TreeDead_02_Snow_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Bld_Crane_Hook_01_COLLIDER.fbx
+- Assets/_Store/PolygonHeist/Model/SM_Prop_WaterCooler_01.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieSpiderMini/Animations/ZombieSpiderMini_RIG.FBX
+- Assets/_Sources/Models/Ardens/Env_SnowCliff_Pass_A_COLLIDER.FBX
+- Assets/_Sources/Models/Terrains/Winter/Terrain_10x10_Snow_A.fbx
+- Assets/_Sources/Models/Catacombs/Ground_Tile_02_A.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wall_Curved_End_Concrete_01.fbx
+- Assets/Testing/Daniel/Spider/Mat/WzSpiderEgg.mat
+- Assets/_Sources/Characters/Smith_RIG.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Book_Group_02.fbx
+- Assets/_Sources/Animations/Game/Entrance/A_VaultBiosecClose.anim
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Yeti/Animations/BossYeti_Attack02.FBX
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Pipes_01.prefab
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_TowelRack_01.prefab
+- Assets/Testing/Daniel/Spider/Spider_Egg.prefab
+- Assets/_Prefabs/Particles/CS_Northtown_Scanner_Water.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Corner_01.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_BookOpen_01.fbx
+- Assets/_Prefabs/Game/Ardens/Env_Snow_Mound_Large_01.prefab
+- Assets/_Sources/Materials/Skybox/WzSkydomeSNOWOvercast.mat
+- Assets/_Store/PolygonHeist/Prefab/Props/SM_Prop_RopeBarrier_Pole_02.prefab
+- Assets/_Sources/Animations/Game/Missions/NorQ41/AC_PyrotechnicsInHelicopter.controller
+- Assets/_Prefabs/Game/Biosec 2.0/Entrance2.prefab
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Env_RoadPiece_Damaged_04_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_RoadPiece_Damaged_01.prefab
+- Assets/_Prefabs/Game/NorthTown/NorthTown_Spawn02.prefab
+- Assets/_Store/PolygonTown/Prefabs/Props/SM_Prop_Book_Group_06 1.prefab
+- Assets/Testing/Daniel/Octomander_MechPart.prefab
+- Assets/_Store/PolygonSciFiCity/_Prefabs/Environments/SM_Env_Railing_02_Pillar.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Environment/SM_Env_StormCanal_Flat_01.prefab
+- Assets/_Prefabs/Particles/FX_MIssNatureRegeneration.prefab
+- Assets/_Sources/Models/Ardens/Env_RiverSide_Stairs_Snow_COLLIDER.FBX
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Chemical_02.fbx
+- Assets/_Sources/Models/Props/SM_Prop_Bank_Door_01.FBX
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Can_02.fbx
+- Assets/Bundles/EnemiesBundle/PerCity/Enemies/Moving/PseudoFinished/CS_BanditGirl.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Rock_Snow_01.prefab
+- Assets/_Prefabs/Game/NorthTown/HydraulicScissors_Left (1).prefab
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_TreePine_04_Snow.prefab
+- Assets/_Prefabs/Game/Quest/GeigerScanner_Battery.prefab
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_Straight_Winter_01_Nor.fbx
+- Assets/_Prefabs/Characters/Northtown/Tina.prefab
+- Assets/_Prefabs/Game/Props/Shower_Prop_01.prefab
+- Assets/_Sources/Models/Ardens/Env_Road_Snow_Corner_01.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Book_Group_05.fbx
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Drink_04.fbx
+- Assets/_Prefabs/Game/Skyboxes/Skybox_NorthTownOvercast.prefab
+- Assets/_Prefabs/Game/Locations/NavmeshHelperMesh.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Book_Group_03 1.prefab
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_Crate_Large_01.fbx
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Env_Railing_02.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Item/SM_Item_Meat_Cooked_01.prefab
+- Assets/_Prefabs/Game/Quest/GeigerScanner.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Pipe_End_02.fbx
+- Assets/_Sources/Materials/Characters/Enemies/Octomander/WzOctomander.mat
+- Assets/_Prefabs/Game/Catacombs/SewerWall_5m_Window.prefab
+- Assets/_Prefabs/Game/InteractiveObjects/Doors/ShelterDoorCurved(ForMissionTask).prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/MissNature/Miss_Nature_Death.FBX
+- Assets/Bundles/BaseNorthTownBundle/WwiseNorthTown.asset
+- Assets/_Store/PolygonWar/Models/SM_Prop_Chair_02.fbx
+- Assets/_Store/PolygonHeist/Model/SM_Item_Mask_WeldersMask_01_COLLIDER.fbx
+- Assets/_Sources/Models/Props/ShovelSnow_01_COLLIDER.fbx
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Cigarette_Pack_02.fbx
+- Assets/_Sources/Models/Catacombs/SewerWall_5m_Window.fbx
+- Assets/_Sources/Models/Nature/Snowy/SM_Env_TreePine_04_Snow_LOD2.fbx
+- Assets/_Sources/Models/Nature/Snowy/SM_Env_TreeDead_02_Snow_LOD1.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Lighthouse_01.fbx
+- Assets/_Prefabs/Game/Props/Tombstone_01.prefab
+- Assets/_Sources/Models/Ardens/Env_Snow_Mound_Hill_04_COLLIDER.FBX
+- Assets/_Sources/Models/Props/Fish_COLLIDER.fbx
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Robotic_Part_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Revil/Boss_Revil_RIG.FBX
+- Assets/_Prefabs/Characters/GenericChars/Attachements/GUT_50.prefab
+- Assets/_Sources/Models/Ardens/SM_Env_Rock_Flat_06.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Desk_01.fbx
+- Assets/_Store/PolygonBossZombies/Prefabs/Props/SM_Prop_Dumbbell_01 1.prefab
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_TowelRack_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Bunker_Wood_Floor_Raised_01.fbx
+- Assets/_Store/PolygonCity/Models/SM_Prop_LargeSign_Popcorn_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/NorthTown_Spawn02_Black_COLLIDER.fbx
+- Assets/_Store/PolygonWar/Prefabs/Props/SM_Prop_Chair_02 1.prefab
+- Assets/_Sources/Models/Ardens/Env_Snow_Mound_Hill_04.fbx
+- Assets/_Sources/Models/Weapons/Weapon/Projectile/NonStationary/GUT50/GUT_50_Arrow.fbx
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Plant_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieSpiderMini/Animations/ZombieSpiderMini_Run.FBX
+- Assets/_Store/PolygonWar/Models/SM_Env_Mountains_Snow_01.fbx
+- Assets/_Sources/Materials/Terrains/WzSnowRoad.mat
+- Assets/_Sources/Models/Buildings/Ardens/SecretFacility/Prop/FacilityStairs_C.fbx
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Toy_Bear_01.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Stairs_Double_01.prefab
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_Walk.FBX
+- Assets/_Sources/Models/Colliders/Env_Snow_Mound_Large_01_COLLIDER.fbx
+- Assets/_Sources/Models/Catacombs/SewerWall_5m_Window_COLLIDER.fbx
+- Assets/_Prefabs/Game/Ardens/Env_RiverSide_Snow_Corner_02.prefab
+- Assets/_Sources/Models/NorthTown/NorthTown_Spawn01.FBX
+- Assets/_Prefabs/Game/Catacombs/Ground_Tile_02_A.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Bld_Junk_Shelter_03_Tarp.fbx
+- Assets/_Sources/Textures/Game/Cubemap/WzCubemapShelter.exr
+- Assets/_Sources/Models/Vehicles/HelicopterUH_1D.fbx
+- Assets/_Prefabs/Game/NorthTown/HydraulicJack.prefab
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Art_07.fbx
+- Assets/_Store/PolygonHeist/Model/SM_Prop_Plant_01.fbx
+- Assets/_Sources/Models/Ardens/Env_SnowCliff_01_COLLIDER.FBX
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Item_Soap_01.prefab
+- Assets/_Sources/Models/Characters/GenericChars/GenericWeapons/GUT_50.fbx
+- Assets/_Sources/Models/Ardens/Env_Crater_Snow_01.fbx
+- Assets/Testing/Daniel/Spider/Spider_Egg_Destroyed_00.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Freezer_01.fbx
+- Assets/_Sources/Models/NorthTown/GeigerScanner_Battery.FBX
+- Assets/_Sources/Models/Props/Tombstone_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Pipe_01.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/Revil/Boss_Revil_Walk.FBX
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Soap_02.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Bld_Bunker_Wall_Curved_End_Concrete_Door_Handle_01_COLLIDER.fbx
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_House_Chimney_Stone_Base_01.fbx
+- Assets/_Store/PolygonGangWarfare/Models/SM_Prop_Lighter_01.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Item_Meat_01.fbx
+- Assets/_Prefabs/Game/Ardens/Env_Ardens_TreeDead_02_Snow.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Bandit_Skull_01.prefab
+- Assets/_Sources/Models/Colliders/SM_Prop_Medical_Machine_02_COLLIDER.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_WashingLine_01.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Wall_Metal_Door_x2_01.prefab
+- Assets/_Sources/Characters/Pyrotechnik_RIG.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieRat/Animations/ZombieRat_idle.FBX
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/MissNature/Miss_Nature_Regenerate.FBX
+- Assets/Testing/Daniel/Spider/Egg_Web.prefab
+- Assets/_Sources/Models/Nature/Snowy/SM_Env_TreePine_04_Snow_LOD1.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Ceiling_Concrete_01.prefab
+- Assets/_Sources/Models/Props/Fish.fbx
+- Assets/Testing/Daniel/Spider/Mat/WzSpiderEggDestroyed.mat
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Chemical_02.prefab
+- Assets/_Store/PolygonApocalypse/Prefabs/Vehicles/SM_Veh_BigRig_Trailer_Logs_01.prefab
+- Assets/_Store/PolygonSciFiCity/_Models/SM_Prop_Crate_04.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Item/SM_Item_Meat_01.prefab
+- Assets/_Prefabs/Game/Biosec 2.0/BioSec4_Cliff_01.prefab
+- Assets/_Sources/Models/Colliders/Env_Rock_Snow_01_COLLIDER.fbx
+- Assets/_Store/PolygonTown/Models/Props/SM_Prop_Book_Group_04.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Sign_Shop_01.fbx
+- Assets/_Sources/Characters/Animations/Male AK47/Male_AK47_AimWalk.FBX
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/MissNature/Miss_Nature_Idle.FBX
+- Assets/_Store/PolygonTown/Models/Items/SM_Item_Bread_01.fbx
+- Assets/_Store/PolygonBattleRoyale/Prefabs/Props/SM_Prop_Rubbish_Can_02.prefab
+- Assets/_Sources/Textures/Game/Skyboxes/SkyboxOvercastSnowGradient.png
+- Assets/_Store/PolygonHeist/Prefab/Props/SM_Prop_WaterCooler_01 1.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Cigarette_Tray_01 1.prefab
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_House_Base_Corner_01.fbx
+- Assets/Testing/Ruda/Boss_Revil/BossRevil_Fire.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Floor_01.fbx
+- Assets/_Prefabs/Game/Quest/NorRQ2/TrapBearMeat.prefab
+- Assets/_Sources/Models/Props/SM_Prop_Security_Monitors_01.fbx
+- Assets/_Store/PolygonFantasyKingdom/Prefabs/House/SM_Bld_House_Chimney_Stone_Base_01.prefab
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Warehouse_PowerBox_01.prefab
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Raddle.prefab
+- Assets/_Prefabs/Characters/Northtown/Joan.prefab
+- Assets/_Store/PolygonApocalypse/Models/SM_Veh_BigRig_Trailer_Logs_01.fbx
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_Cross_Winter_01_Nor.fbx
+- Assets/_Store/PolygonApocalypse/Models/COLLIDERS/SM_Bld_Bunker_Wall_Curved_End_Concrete_Door_x2_01_COLLIDER.fbx
+- Assets/_Store/PolygonApocalypse/Models/SM_Env_StormCanal_Flat_Hole_01.fbx
+- Assets/_Store/PolygonBattleRoyale/Models/SM_Chr_Attach_Hat_Cap_01.fbx
+- Assets/_Sources/Materials/Skybox/WzSkydomeUnlitFogOvercast.mat
+- Assets/_Store/PolygonApocalypse/Prefabs/Buildings/SM_Bld_Bunker_Floor_Stone_01.prefab
+- Assets/_Store/PolygonFantasyKingdom/Models/SM_Bld_House_Base_Wall_01.fbx
+- Assets/_Sources/Textures/Game/Skyboxes/SkyboxSnowWhiteGradientFog.png
+- Assets/_Store/PolygonApocalypse/Models/SM_Prop_Bandit_Skull_01.fbx
+- Assets/_Prefabs/Game/Ardens/Env_SnowCliff_Pass_A.prefab
+- Assets/_Prefabs/Game/Ardens/SM_Env_Cliffs_Background_02.prefab
+- Assets/_Sources/Textures/Game/Octomander/Octomander_BaseColor.png
+- Assets/_Sources/Characters/Raddle_RIG.fbx
+- Assets/_Store/PolygonApocalypse/Prefabs/Props/SM_Prop_Freezer_01.prefab
+- Assets/_Sources/Models/QuestItems/Nuke_Destroyed.fbx
+- Assets/_Prefabs/Cutscenes/Cutscene_Characters/CS_Joan.prefab
+- Assets/_Sources/Materials/Characters/GenericChars/WzCharTina.mat
+- Assets/_Store/PolygonCity/Models/SM_Prop_LargeSign_Bottle_01.fbx
+- Assets/_Sources/Models/Colliders/SM_Env_TreePine_04_Snow_COLLIDER.fbx
+- Assets/_Sources/Models/Characters/Enemies/BossUnit/Normal/MissNature/Miss_Nature_RIG.fbx
+- Assets/Bundles/BaseNorthTownBundle/NorthtownMap.png
+- Assets/_Prefabs/Game/Marek-Prefabs/SM_Prop_Globe_01.prefab
+- Assets/_Prefabs/Game/Terrains/Env_Mountain_Snow_Background_04.prefab
+- Assets/_Sources/Models/Ardens/Env_Ardens_Tunnel_Corner_A.fbx
+- Assets/_Sources/Models/Characters/Enemies/SimpleUnit/ZombieBear/Animations/ZombiePolarBear_Idle.FBX
+- Assets/_Store/PolygonTown/Models/Environment/SM_Env_Fence_Wood_Post_01.fbx
+- Assets/_Prefabs/Game/Props/Test_Tube.prefab
+- Assets/_Store/PolygonHeist/Prefab/Props/SM_Prop_Computer_Mouse_01.prefab
+- Assets/_Prefabs/Game/Ardens/Env_Snow_Mound_Hill_04.prefab
+- Assets/_Prefabs/Game/Buildings/Ardens/Facility/Lights/FacilityStairsLights_C.prefab
+- Assets/_Sources/Models/Road/Winter/SM_Env_Road_Corner_Winter_02_Nor.fbx
+- Assets/_Store/PolygonBossZombies/Models/Props/SM_Prop_Dumbbell_01.fbx
+- Assets/_Store/PolygonGangWarfare/Prefabs/Props/SM_Prop_Chemical_04.prefab
+- Assets/_Sources/Textures/Cutscene/Characters/Northtown/Smith.png
+Dependencies:
+- C:/Dev/unityProjects/WalkingZombie2New/AssetBundles/Standalone/Bundles/aldaengine
+- C:/Dev/unityProjects/WalkingZombie2New/AssetBundles/Standalone/Bundles/base
+- C:/Dev/unityProjects/WalkingZombie2New/AssetBundles/Standalone/Bundles/basecityofsun
+- C:/Dev/unityProjects/WalkingZombie2New/AssetBundles/Standalone/Bundles/basegrindcity
+- C:/Dev/unityProjects/WalkingZombie2New/AssetBundles/Standalone/Bundles/basespringfield
