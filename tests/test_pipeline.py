@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -256,6 +257,25 @@ def test_category_matches_mongolian_source_labels():
 
     assert category("Ургамал_01") == "Nature"
     assert category("Хотын БАРИЛГА") == "Buildings"
+
+
+def test_installed_cli_defaults_use_xdg_paths(tmp_path, monkeypatch):
+    layout = tmp_path / "installed"
+    (layout / "bin").mkdir(parents=True)
+    (layout / "bin" / "gametoblend").touch()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    result = subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from gametoblend import isolation
+isolation.PROJECT = Path(sys.argv[1])
+from gametoblend.cli import DEFAULT_DB, DEFAULT_OUTPUT
+print(DEFAULT_DB)
+print(DEFAULT_OUTPUT)
+""", str(layout)], capture_output=True, text=True, check=True, timeout=20)
+    assert result.stdout.splitlines() == [str(tmp_path / "state/gametoblend/experience.db"),
+                                          str(tmp_path / "data/gametoblend/output")]
 
 
 def test_custom_material_preview_has_explicit_status(tmp_path):

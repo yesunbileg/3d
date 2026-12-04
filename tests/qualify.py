@@ -46,6 +46,7 @@ def qualify(db):
             "test_disabled_line_renderer_preserves_viewport_state",
             "test_mixed_directory_runs_both_adapters",
             "test_editor_package_keeps_original_texture_bytes",
+            "test_installed_cli_defaults_use_xdg_paths",
         )
         for name in surface_tests:
             require_pass(name)

@@ -15,7 +15,7 @@ from .learning import Experience
 from .pipeline import run, toolchain
 
 
-if (PROJECT / "bin" / "gametoblend").is_file():
+if (PROJECT / "pyproject.toml").is_file() and (PROJECT / "bin" / "setup").is_file():
     DEFAULT_OUTPUT = PROJECT / "output"
     DEFAULT_DB = PROJECT / "learning" / "experience.db"
 else:
