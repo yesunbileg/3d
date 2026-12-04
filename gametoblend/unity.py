@@ -14,7 +14,7 @@ from UnityPy.streams import EndianBinaryReader
 from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
 from .effects import EFFECT_RENDERERS, capture_effect
-from .materials import material_approximations, plan_material
+from .materials import WZ_CORE_WAR, material_approximations, plan_material
 from .textures import write_rgba_half
 
 
@@ -286,6 +286,10 @@ class Package:
         shader_reader, shader_id = self.target(reader, "shader", material.m_Shader, "Shader")
         shader = self.graph.get(shader_reader)
         name = getattr(shader.m_ParsedForm, "m_Name", None) or shader.m_Name
+        shader_properties = None
+        if name == WZ_CORE_WAR:
+            props = getattr(getattr(shader.m_ParsedForm, "m_PropInfo", None), "m_Props", None) or []
+            shader_properties = {prop.m_Name: prop.m_Type for prop in props}
         properties = material.m_SavedProperties
         floats = property_map(properties.m_Floats)
         ints = property_map(properties.m_Ints)
@@ -321,7 +325,7 @@ class Package:
             uid, material.m_Name, name, shader_id, textures=textures, floats=floats, ints=ints, colors=colors,
             keywords=keywords.split() if isinstance(keywords, str) else keywords,
             render_queue=material.m_CustomRenderQueue, preview=self.cache.material_preview,
-            resolve_texture=resolve_texture,
+            resolve_texture=resolve_texture, shader_properties=shader_properties,
         )
 
     def visit(self, reader, parent=None, active=True, runtime_controlled=False):

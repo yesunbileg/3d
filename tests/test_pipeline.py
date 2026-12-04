@@ -309,6 +309,69 @@ def test_compiled_unity_packed_metallic_preview(tmp_path):
     assert file_hash(library / entry["file"]) == entry["sha256"]
 
 
+def test_wzcorewar_preview_preserves_declared_tint_and_emission_after_append(tmp_path):
+    source = make_fixture(tmp_path / "input", shader_name="Custom/Standalone/WzCoreWar")
+    args = (source, tmp_path / "out", tmp_path / "history.db", NOTE)
+    _, strict = run(*args, only="Survey Beacon")
+    asset, = strict["entries"]
+    assert asset["status"] == "HOLD"
+    assert "Unsupported shader 'Custom/Standalone/WzCoreWar'" in asset["reasons"][0]
+
+    library, preview = run(*args, only="Survey Beacon", material_preview=True)
+    asset, = preview["entries"]
+    assert asset["status"] == "PREVIEW", asset.get("reasons")
+    samples = tmp_path / "inspect_wzcorewar.py"
+    samples.write_text(r"""
+import bpy
+import json
+import math
+import sys
+
+path = sys.argv[sys.argv.index("--") + 1]
+label = "beacons.bundle Material PathID 41, MeshRenderer PathID 4, frame 1"
+
+def verify(collection, mode):
+    mesh, = (obj for obj in collection.all_objects if obj.type == "MESH")
+    material = mesh.data.materials[0]
+    nodes = material.node_tree.nodes
+    shader = nodes["GameToBlend Shader"]
+    tint = tuple(nodes["Source Tint"].inputs[2].default_value)
+    assert tint == (.375, .5, .625, 1), (mode, label, "_StandaloneColor", (.375, .5, .625, 1), tint)
+    assert not shader.inputs["Normal"].is_linked
+    assert shader.inputs["Metallic"].default_value == 0 and shader.inputs["Roughness"].default_value == .5
+    emission = shader.inputs["Emission Color"]
+    assert emission.is_linked and emission.links[0].from_node.name == "Source Emission Tint", (
+        mode, label, "_EmissivieTexture PathID 104 expected linked",
+        [(link.from_node.name, link.from_socket.name) for link in emission.links])
+    assert math.isclose(shader.inputs["Emission Strength"].default_value, 1.75)
+    assert tuple(nodes["Source Emission Tint"].inputs[2].default_value) == (.5, .75, 1, 1)
+    node = nodes["Source Emission Texture"]
+    texture = node.image
+    source = json.loads(collection["unity_source_graph"])["dependencies"][node["unity_image_id"]]
+    assert source["path_id"] == "104" and texture.packed_file, (mode, label, source, texture.name)
+    mapping = nodes["Source Emission UV Transform"]
+    assert tuple(mapping.inputs["Scale"].default_value) == (2, 3, 1)
+    assert tuple(mapping.inputs["Location"].default_value) == (.125, .25, 0)
+    print(mode, label, "PASS", flush=True)
+
+bpy.ops.wm.open_mainfile(filepath=path, use_scripts=False)
+verify(bpy.data.collections["Survey Beacon"], "reopen")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+with bpy.data.libraries.load(path, link=False, assets_only=True) as (source, target):
+    assert "Survey Beacon" in source.collections
+    target.collections = ["Survey Beacon"]
+collection, = target.collections
+bpy.context.scene.collection.children.link(collection)
+verify(collection, "append")
+""")
+    exe = blender_executable()
+    log = tmp_path / "inspect-wzcorewar.log"
+    assert worker([exe, "--background", "--threads", "2", "--factory-startup", "--disable-autoexec",
+                   "--python-exit-code", "90", "--python", samples, "--", library / asset["file"]],
+                  tmp_path, log, extras=(exe.parent,)) == 0, log.read_text()
+    assert "emission_mapping" in asset["qa"]
+
+
 def read_saved_blend(tmp_path, blend):
     script = tmp_path / "inspect_blend.py"
     script.write_text("""

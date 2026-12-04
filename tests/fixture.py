@@ -327,6 +327,33 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False
         }),
     }
     images = {100: ("Texture2D", texture)}
+    if shader_name == "Custom/Standalone/WzCoreWar":
+        parsed = next(node for node in shader_tree.m_Children if node.m_Name == "m_ParsedForm")
+        info = next(node for node in parsed.m_Children if node.m_Name == "m_PropInfo")
+        prop = info.m_Children[0].m_Children[0].m_Children[1]
+        shader["m_ParsedForm"]["m_PropInfo"]["m_Props"] = [
+            filled(prop, {"m_Name": name, "m_Type": kind})
+            for name, kind in (("_MainTex", 4), ("_StandaloneColor", 0), ("_EmissivieTexture", 4),
+                               ("_EmisColor", 0), ("_EmissiveIntensity", 3))
+        ]
+        panel = objects[41][1]
+        panel["m_ValidKeywords"] = ["_EMISSION"]
+        properties = panel["m_SavedProperties"]
+        properties["m_Colors"] += [
+            ("_StandaloneColor", dict(zip("rgba", (.375, .5, .625, 1), strict=True))),
+            ("_EmisColor", dict(zip("rgba", (.5, .75, 1, 1), strict=True))),
+            ("_EmissionColor", dict(zip("rgba", (0, 0, 0, 0), strict=True))),
+        ]
+        properties["m_Floats"].append(("_EmissiveIntensity", 1.75))
+        properties["m_TexEnvs"].append(
+            ("_EmissivieTexture", {"m_Texture": ptr(104, 1), "m_Scale": vec(2, 3), "m_Offset": vec(.125, .25)})
+        )
+        slate = objects[42][1]["m_SavedProperties"]
+        slate["m_Colors"].append(("_StandaloneColor", slate["m_Colors"][0][1].copy()))
+        images[104] = ("Texture2D", texture | {
+            "m_Name": "Panel Emission", "image data": bytes((16, 48, 80, 255)) * (32 * 32),
+            "m_StreamData": {"offset": 0, "size": 0, "path": ""},
+        })
     if extra_maps:
         slots = objects[41][1]["m_SavedProperties"]["m_TexEnvs"]
         slots.extend([

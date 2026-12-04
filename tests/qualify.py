@@ -34,6 +34,7 @@ def qualify(db):
         surface_tests = (
             "test_compiled_cutout_uses_texture_alpha_times_tint_after_reload",
             "test_compiled_rgba_half_keeps_extended_range_in_packed_texture",
+            "test_wzcorewar_preview_preserves_declared_tint_and_emission_after_append",
             "test_preview_uses_enabled_mesh_bounds_and_preserves_source_pivot",
             "test_blend_shape_shading_deltas_use_preview_status",
             "test_morph_only_unresolved_bone_hash_is_hold",
@@ -78,7 +79,7 @@ def qualify(db):
                     "streamed_polynomial_endpoints", "euler_rotation_order",
                     "blend_shape_playback", "morph_only_renderer", "blend_shape_shading_preview", "preview_center", "source_pivot",
                     "source_activation_state", "static_viewport_visibility", "render_and_viewport_visibility_activation_preview", "activation_append_playback",
-                    "opacity_mapping", "rgba_half", "unmapped_source_textures",
+                    "opacity_mapping", "rgba_half", "unmapped_source_textures", "wzcorewar_preview_append",
                     "line_renderer", "hold_routing", "source_component_ownership", "clamp_forever_playback",
                 ],
             }

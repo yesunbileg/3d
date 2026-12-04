@@ -22,6 +22,11 @@ PBR_VARIANTS = {
 ALBEDO_ALPHA_KEYWORD = "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
 URP_LIT = "Universal Render Pipeline/Lit"
 WHITE = (1, 1, 1, 1)
+WZ_CORE_WAR = "Custom/Standalone/WzCoreWar"
+WZ_CORE_WAR_PROPERTIES = {
+    "_MainTex": 4, "_StandaloneColor": 0, "_EmissivieTexture": 4,
+    "_EmisColor": 0, "_EmissiveIntensity": 3,
+}
 
 
 def resolve_property(label, role, candidates, available):
@@ -73,10 +78,13 @@ def cutout_opacity(shader, properties, keywords, base, tint):
 
 def plan_material(
     material_id, label, shader, shader_id, *, textures, floats, ints, colors, keywords,
-    render_queue, preview, resolve_texture,
+    render_queue, preview, resolve_texture, shader_properties=None,
 ):
     supported = shader in SHADERS
     texture_slot, color_slot, unlit = SHADERS.get(shader, (None, None, False))
+    wz_core_war = shader == WZ_CORE_WAR and WZ_CORE_WAR_PROPERTIES.items() <= (shader_properties or {}).items()
+    if wz_core_war:
+        texture_slot, color_slot = "_MainTex", "_StandaloneColor"
     active = {key: slot for key, slot in textures.items() if slot["reference"] is not None}
     combined = floats | ints
     reasons = []
@@ -111,9 +119,10 @@ def plan_material(
 
     if reasons:
         if not supported:
-            texture_slot = resolve_property(label, "base texture", BASE_TEXTURE, active)
-            color_slot = resolve_property(label, "base color", BASE_COLOR, colors)
-            if not texture_slot and not color_slot:
+            if not wz_core_war:
+                texture_slot = resolve_property(label, "base texture", BASE_TEXTURE, active)
+                color_slot = resolve_property(label, "base color", BASE_COLOR, colors)
+            if texture_slot not in active and color_slot not in colors:
                 raise Hold(f"Material {label!r} has no recognized base color or texture")
         unlit = False
         mapped = {texture_slot}
@@ -121,22 +130,27 @@ def plan_material(
                          "color_property": color_slot if color_slot in colors else None}
         if obsolete:
             approximation["ignored_obsolete_slots"] = sorted(obsolete)
-        if not supported or "_EMISSION" in keywords:
-            glow = resolve_property(label, "emission tint", EMISSION_COLOR, colors)
+        if (not supported and not wz_core_war) or "_EMISSION" in keywords:
+            glow = resolve_property(label, "emission tint", ("_EmisColor",) if wz_core_war else EMISSION_COLOR, colors)
             if glow and any(colors[glow][:3]):
-                strength = resolve_property(label, "emission strength", EMISSION_STRENGTH, combined)
-                emission_slot = resolve_property(label, "emission texture", EMISSION_TEXTURE, active)
-                emitter = {
-                    "color": colors[glow], "strength": combined.get(strength, 1),
-                    "texture": pbr_texture(emission_slot) if emission_slot else None,
-                }
-                approximation["emission"] = {"color_property": glow, "texture_slot": emission_slot,
-                                              "strength_property": strength}
-                mapped.add(emission_slot)
+                strength = resolve_property(label, "emission strength",
+                                            ("_EmissiveIntensity",) if wz_core_war else EMISSION_STRENGTH, combined)
+                emission_slot = resolve_property(label, "emission texture",
+                                                 ("_EmissivieTexture",) if wz_core_war else EMISSION_TEXTURE, active)
+                if wz_core_war and (not strength or not emission_slot):
+                    reasons.append("WzCoreWar emission requires the saved intensity and texture")
+                else:
+                    emitter = {
+                        "color": colors[glow], "strength": combined.get(strength, 1),
+                        "texture": pbr_texture(emission_slot) if emission_slot else None,
+                    }
+                    approximation["emission"] = {"color_property": glow, "texture_slot": emission_slot,
+                                                  "strength_property": strength}
+                    mapped.add(emission_slot)
         normal_slot = None
         if shader in PBR_VARIANTS and "_NORMALMAP" in keywords and "_BumpMap" in active:
             normal_slot = "_BumpMap"
-        elif not supported:
+        elif not supported and not wz_core_war:
             normal_slot = resolve_property(label, "normal texture", NORMAL_TEXTURE, active)
         if normal_slot:
             binding = pbr_texture(normal_slot, "normal")
@@ -187,14 +201,17 @@ def plan_material(
         approximation["retained_texture_slots"] = sorted(retained)
         approximation["unretained_texture_slots"] = failures
 
-    if shader in PBR_VARIANTS:
+    if wz_core_war:
+        # WzCoreWar does not declare the saved Standard material scalars.
+        smoothness = 0.5
+    elif shader in PBR_VARIANTS:
         smoothness = combined.get(PBR_VARIANTS[shader][1], 0.5)
     else:
         smoothness = combined.get("_Smoothness", combined.get("_Glossiness", 0.5))
     return {
         "id": material_id, "name": label, "shader": shader, "shader_id": shader_id, "unlit": unlit,
         "base": base,
-        "tint": tint, "metallic": combined.get("_Metallic", 0),
+        "tint": tint, "metallic": 0 if wz_core_war else combined.get("_Metallic", 0),
         "roughness": 1 - smoothness,
         "emission": emitter, "normal": normal, "metallic_map": metallic_map, "smoothness_map": smoothness_map,
         "opacity": opacity,
