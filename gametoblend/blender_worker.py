@@ -604,7 +604,8 @@ def actions_for_nodes(spec, nodes, renders):
 
 
 def preview_objects(meshes):
-    return [obj for obj in meshes if not obj.hide_render] or meshes
+    candidates = [obj for obj in meshes if obj.get("unity_lod_preview_visible", True)]
+    return [obj for obj in candidates if not obj.hide_render] or candidates
 
 
 def preview_bounds(meshes):
@@ -824,6 +825,8 @@ def visual_activation_drivers(spec, nodes, render_objects):
         nodes[uid]["unity_active_self"] = float(nodes[uid]["unity_active_self"])
     group, socket = activation_switch()
     for obj, renderer in render_objects:
+        if not renderer.get("lod_visible", True):
+            continue
         chain = []
         parent = obj.parent
         while parent:
@@ -882,6 +885,8 @@ def build_native_meshes(spec, lib, materials):
             obj = tag(bpy.data.objects.new(mesh.name, mesh), renderer["id"], mesh["unity_name"])
             obj["unity_role"] = "renderer"
             obj["unity_renderer_enabled"] = renderer["component_enabled"]
+            if "lod_visible" in renderer:
+                obj["unity_lod_preview_visible"] = renderer["lod_visible"]
             if renderer.get("morph_only"):
                 obj["unity_morph_only"] = True
             create_shapes(obj, renderer, spec["meshes"][renderer["mesh"]])
@@ -900,6 +905,12 @@ def build_native_meshes(spec, lib, materials):
     actions_for_nodes(spec, nodes, {renderer["id"]: obj for obj, renderer in render_objects})
     bpy.context.scene.frame_set(1)
     return [obj for obj, _ in render_objects]
+
+
+def static_viewport_visibility(renderer, obj):
+    return not obj.get("unity_activation_switch") and (
+        "lod_visible" in renderer or not (renderer["skin"] or obj.data.shape_keys)
+    )
 
 
 def build(spec, staging, destination, catalog, strategy):
@@ -934,7 +945,10 @@ def build(spec, staging, destination, catalog, strategy):
     lib["unity_source_graph"] = encode({"dependencies": spec["dependencies"], "edges": spec["edges"]})
     if spec.get("effects"):
         lib["unity_effects"] = encode(spec["effects"])
-    activate(meshes[0])
+    if spec.get("lod_groups"):
+        lib.asset_data.tags.new("Static LOD preview")
+        lib["unity_lod_groups"] = encode(spec["lod_groups"])
+    activate(preview_objects(meshes)[0] if spec.get("lod_groups") else meshes[0])
 
     if strategy == "pack-all-v1":
         bpy.ops.file.pack_all()
@@ -953,9 +967,8 @@ def build(spec, staging, destination, catalog, strategy):
         by_id = {r["id"]: r for n in spec["nodes"] for r in n["renderers"]}
         for obj in meshes:
             r = by_id[obj["unity_id"]]
-            # Static non-deforming renderers need no evaluated geometry while hidden.
-            # Leave animation-driven switches and skin/morph evaluation alone.
-            if not (r["skin"] or obj.data.shape_keys or obj.get("unity_activation_switch")):
+            # Hide non-selected LODs even when they retain skin or shape data for editing.
+            if static_viewport_visibility(r, obj):
                 obj.hide_viewport = not r["enabled"]
                 obj["unity_static_viewport_visibility"] = True
         bpy.context.view_layer.update()
@@ -1334,7 +1347,7 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                             for b in clip["curves"] if b["path"] == "activation"}
                 for obj in renders.values():
                     parent = obj.parent
-                    active = bool(obj["unity_renderer_enabled"])
+                    active = bool(obj["unity_renderer_enabled"] and obj.get("unity_lod_preview_visible", True))
                     while parent:
                         uid = parent["unity_id"]
                         active = active and bool(animated.get(uid, rest_active[uid]))
@@ -1425,6 +1438,8 @@ def validate(spec, destination, catalog):
         check(lib.get("unity_preview_reasons") == encode(spec["preview_reasons"]), "Preview reasons changed")
     if spec.get("effects"):
         check(lib.get("unity_effects") == encode(spec["effects"]), "Source effect properties changed")
+    if spec.get("lod_groups"):
+        check(lib.get("unity_lod_groups") == encode(spec["lod_groups"]), "Source LOD metadata changed")
     verify_preview_center(lib.objects)
     if spec.get("fbx"):
         check(fbx_signature(lib) == spec["fbx_signature"], "FBX geometry, transform, rig or actions changed during packaging")
@@ -1451,8 +1466,7 @@ def validate(spec, destination, catalog):
     for node in spec["nodes"]:
         for renderer in node["renderers"]:
             obj = renders[renderer["id"]]
-            mesh = spec["meshes"][renderer["mesh"]]
-            if not (renderer["skin"] or mesh["blend_shapes"] or obj.get("unity_activation_switch")):
+            if static_viewport_visibility(renderer, obj):
                 check(obj.get("unity_static_viewport_visibility") and obj.hide_viewport == (not renderer["enabled"])
                       and obj.visible_get() == renderer["enabled"],
                       "Static renderer viewport visibility differs from Unity")
@@ -1477,9 +1491,11 @@ def validate(spec, destination, catalog):
             data = obj.data
             mesh = spec["meshes"][renderer["mesh"]]
             check(obj.parent == carrier and close_flat(obj.matrix_local, Matrix.Identity(4))
-                  and obj.hide_render != renderer["enabled"], "Mesh pivot or visibility differs from Unity")
+                  and obj.hide_render != renderer["enabled"], "Mesh pivot or preview visibility differs from source policy")
+            lod_visible = renderer.get("lod_visible")
+            check(obj.get("unity_lod_preview_visible") == lod_visible, "Renderer LOD preview visibility changed")
             check(obj.get("unity_renderer_enabled") == renderer["component_enabled"]
-                  and renderer["enabled"] == (renderer["component_enabled"] and node["active"]),
+                  and renderer["enabled"] == (renderer["component_enabled"] and node["active"] and lod_visible is not False),
                   "Renderer component or inherited visibility differs from Unity")
             check(data["unity_id"] == mesh["id"] and close_flat([v.co for v in data.vertices], [axes(v) for v in mesh["vertices"]])
                   and [list(poly.vertices)[::-1] for poly in data.polygons] == mesh["faces"], "Source mesh topology changed")
@@ -1527,6 +1543,8 @@ def validate(spec, destination, catalog):
     checks.extend(material_checks(spec["materials"]))
     if any(obj.get("unity_static_viewport_visibility") for obj in renders.values()):
         checks.append("static_viewport_visibility")
+    if spec.get("lod_groups"):
+        checks.extend(("lod_source_metadata", "lod_static_visibility"))
     if any(renderer.get("line") for node in spec["nodes"] for renderer in node["renderers"]):
         checks.extend(("line_width", "line_centerline", "line_color", "line_initial_visibility", "source_effect_properties"))
     if any(r.get("morph_only") for node in spec["nodes"] for r in node["renderers"]):

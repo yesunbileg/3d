@@ -198,6 +198,8 @@ class Package:
         self.images = {}
         self.actions = []
         self.effects = []
+        self.lod_components = []
+        self.lod_renderers = {}
         self.animators = []
         self.legacy = []
         self.issues = []
@@ -350,9 +352,9 @@ class Package:
         for comp in components:
             kind = comp.type.name
             if kind in RENDERERS:
-                self.link(game_object, "renderer", comp)
+                renderer_id = self.link(game_object, "renderer", comp)
                 try:
-                    self.renderer(comp, node, game_object, components)
+                    self.renderer(comp, node, game_object, components, renderer_id)
                 except Exception as exc:
                     self.issues.append(f"{obj.m_Name} {kind}: {error_text(exc)}")
             elif kind in {"Animation", "Animator"}:
@@ -367,7 +369,9 @@ class Package:
                 self.effects.append(effect)
                 self.issues.extend(f"{obj.m_Name} {kind} PathID {comp.path_id}: {reason}"
                                    for reason in effect["reasons"])
-            elif kind in UNSUPPORTED_RENDERERS or kind == "LODGroup":
+            elif kind == "LODGroup":
+                self.lod_components.append((comp, game_object, uid))
+            elif kind in UNSUPPORTED_RENDERERS:
                 self.issues.append(f"{obj.m_Name} uses {kind}")
         for child in item.m_Children or []:
             child_reader, child_id = self.target(reader, "child", child)
@@ -387,8 +391,9 @@ class Package:
                        f"in {wanted['file']}")
         return obj
 
-    def renderer(self, reader, node, game_object, components):
+    def renderer(self, reader, node, game_object, components, renderer_id):
         obj = self.require_owner(reader, game_object)
+        self.lod_renderers[renderer_id] = node["id"]
         batch = getattr(obj, "m_StaticBatchInfo", None)
         if ((batch and batch.subMeshCount) or getattr(obj, "m_SubsetIndices", None)
                 or getattr(obj, "m_AdditionalVertexStreams", None) or getattr(obj, "m_EnlightenVertexStream", None)):
@@ -467,11 +472,90 @@ class Package:
                     weights.append(value)
                 skin = {"bones": bone_ids, "bind": data["bind"], "weights": weights}
         node["renderers"].append({
-            "id": self.graph.identity(reader), "mesh": mesh_id, "materials": materials,
+            "id": renderer_id, "mesh": mesh_id, "materials": materials,
             "component_enabled": bool(obj.m_Enabled),
             "morph_only": morph_only,
             "enabled": bool(obj.m_Enabled and node["active"]), "skin": skin, "blend_weights": shape_weights,
         })
+
+    def lod_group(self, reader, owner, node_id):
+        group = self.require_owner(reader, owner)
+        ref = self.graph.reference(reader)
+        self.link(owner, "lod_group", reader)
+        if not math.isfinite(group.m_Size) or group.m_Size < 0:
+            raise Hold(f"Invalid LODGroup size {group.m_Size:g}")
+        levels = []
+        previous = 1.
+        for index, level in enumerate(group.m_LODs):
+            height = level.screenRelativeHeight
+            if not 0 <= height <= previous:
+                raise Hold(f"LOD {index} screen-relative threshold {height:g} is outside [0, {previous:g}]")
+            previous = height
+            width = level.fadeTransitionWidth
+            if width is not None and not 0 <= width <= 1:
+                raise Hold(f"LOD {index} fade transition width {width:g} is outside [0, 1]")
+            ids, pointers = [], []
+            for slot, item in enumerate(level.renderers):
+                pointer = item.renderer
+                pointers.append([pointer.m_FileID, str(pointer.m_PathID)])
+                if not pointer:
+                    ids.append(None)
+                    continue
+                try:
+                    target = self.graph.resolve(pointer)
+                except Hold as exc:
+                    raise Hold(f"LOD {index} renderer slot {slot} FileID {pointer.m_FileID} "
+                               f"PathID {pointer.m_PathID}: {exc}") from exc
+                target_id = self.graph.identity(target)
+                current = self.lod_renderers.get(target_id)
+                while current is not None and current != node_id:
+                    current = self.nodes[current]["parent"]
+                if current is None:
+                    target_ref = self.graph.reference(target)
+                    raise Hold(f"LOD {index} renderer slot {slot} points to {target_ref['file']} "
+                               f"{target.type.name} PathID {target.path_id} outside the verified mesh renderers "
+                               "of the LODGroup hierarchy")
+                ids.append(self.link(reader, f"lod[{index}].renderer[{slot}]", target))
+            levels.append({"screen_relative_height": height, "fade_transition_width": width,
+                           "fade_mode": level.fadeMode, "renderer_ids": ids, "renderer_pointers": pointers})
+        return {
+            "source": ref, "owner": self.graph.reference(owner), "transform": node_id,
+            "enabled": bool(group.m_Enabled), "local_reference_point": values(group.m_LocalReferencePoint),
+            "size": group.m_Size, "fade_mode": group.m_FadeMode, "animate_cross_fading": group.m_AnimateCrossFading,
+            "last_lod_is_billboard": group.m_LastLODIsBillboard, "global_illumination_lod": group.m_GlobalIlluminationLOD,
+            "levels": levels,
+        }
+
+    def lod_previews(self, renderers):
+        groups, owners = [], {}
+        members, visible = set(), set()
+        for reader, owner, node in self.lod_components:
+            ref = self.graph.reference(reader)
+            label = f"{ref['file']} LODGroup PathID {ref['path_id']} on GameObject PathID {owner.path_id}"
+            try:
+                group = self.lod_group(reader, owner, node)
+                levels = group["levels"]
+                ids = {uid for level in levels for uid in level["renderer_ids"] if uid is not None}
+                groups.append(group)
+                members.update(ids)
+                if group["enabled"] and levels:
+                    for uid in sorted(ids):
+                        if uid in owners:
+                            target = self.refs[uid]
+                            raise Hold(f"Renderer PathID {target['path_id']} also belongs to enabled "
+                                       f"LODGroup PathID {owners[uid]['path_id']} in {owners[uid]['file']}")
+                        owners[uid] = ref
+                    visible.update(levels[0]["renderer_ids"])
+            except Exception as exc:
+                self.issues.append(f"{label}: {error_text(exc)}")
+        for renderer in renderers:
+            uid = renderer["id"]
+            if uid in members:
+                renderer["lod_visible"] = uid not in owners or uid in visible
+                renderer["enabled"] &= renderer["lod_visible"]
+        if groups and renderers and not any(r.get("lod_visible", True) for r in renderers):
+            self.issues.append("No LOD level 0 or independent source renderer is available for a static thumbnail")
+        return groups
 
     def original_animations(self):
         for comp, node in self.animators:
@@ -695,6 +779,7 @@ class Package:
         self.visit(root)
         self.original_animations()
         rendered = [render for node in self.nodes.values() for render in node["renderers"]]
+        lod_groups = self.lod_previews(rendered)
         for renderer in rendered:
             skin = renderer["skin"]
             if skin and not set(skin["bones"]) <= self.nodes.keys():
@@ -705,6 +790,13 @@ class Package:
                 and rendered and not any(r["enabled"] for r in rendered)):
             self.issues.append("Activation asset has no initially visible source renderer for the thumbnail")
         preview_reasons = []
+        for group in lod_groups:
+            ref = group["source"]
+            visibility = ("Static level 0 visibility" if group["enabled"] and group["levels"]
+                          else "Source renderer visibility")
+            preview_reasons.append(f"{ref['file']} LODGroup PathID {ref['path_id']}: "
+                                   f"{visibility} recorded for the preview. Unity camera transitions, "
+                                   "cross-fading and culling have not been verified")
         for clip in self.actions:
             if clip.get("encoding") != "packed" and any(b["path"] == "rotation_quaternion" for b in clip["curves"]):
                 source = self.refs[clip["id"]]
@@ -744,6 +836,8 @@ class Package:
         }
         if self.effects:
             data["effects"] = self.effects
+        if lod_groups:
+            data["lod_groups"] = lod_groups
         return data
 
 
@@ -972,6 +1066,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
             spec = package.extract(reader)
             if package.effects:
                 entry = entry | {"effects": package.effects}
+            if spec.get("lod_groups"):
+                entry = entry | {"lod_groups": spec["lod_groups"]}
             if spec["preview_reasons"]:
                 entry = entry | {"preview_reasons": spec["preview_reasons"]}
             clip_ids.update(package.used_clips)

@@ -45,6 +45,7 @@ def qualify(db):
             "test_isolation_startup_error_is_not_an_asset_hold",
             "test_interrupted_blender_worker_resumes_unstarted_assets",
             "test_disabled_line_renderer_preserves_viewport_state",
+            "test_compiled_lod_source_provenance_and_hold",
             "test_mixed_directory_runs_both_adapters",
             "test_editor_package_keeps_original_texture_bytes",
             "test_installed_cli_defaults_use_xdg_paths",
@@ -60,6 +61,7 @@ def qualify(db):
                 "test_morph_only_renderer_playback",
                 "test_streamed_polynomial_snap_survives_blender_reload",
                 "test_effect_line_round_trip_and_hold_report",
+                "test_compiled_lod_preview_reopen_and_append",
                 "test_activation_playback",
                 "test_unmapped_material_textures_are_packed_without_guessing_shader",
             )]
@@ -81,6 +83,7 @@ def qualify(db):
                     "source_activation_state", "static_viewport_visibility", "render_and_viewport_visibility_activation_preview", "activation_append_playback",
                     "opacity_mapping", "rgba_half", "unmapped_source_textures", "wzcorewar_preview_append",
                     "line_renderer", "hold_routing", "source_component_ownership", "clamp_forever_playback",
+                    "lod_source_metadata", "lod_static_visibility", "lod_preview_append",
                 ],
             }
     Experience(db).qualify(tools, rev, evidence)
