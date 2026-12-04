@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+tools=${GAMETOBLEND_TOOLS:-/workspace/tools}
+cache="$root/work"
+mkdir -p "$cache"
+export UV_CACHE_DIR="$cache/uv"
+[[ -x "$root/.venv/bin/python" ]] || uv venv --python "$(command -v python3)" "$root/.venv"
+uv pip install --python "$root/.venv/bin/python" --requirements "$root/pyproject.toml" --extra test
+if [[ "${1:-}" != "--unity-tools" ]]; then
+    exit 0
+fi
+
+[[ "$(uname -s):$(uname -m)" == "Linux:x86_64" ]] || {
+    echo "This release installer uses Linux x86_64 binaries." >&2
+    exit 1
+}
+mkdir -p "$tools"/{AssetRipper,AssetStudioMod,dotnet,src}
+curl -fsSL --retry 2 https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz -o "$cache/ripper.tar.xz"
+curl -fsSL --retry 2 https://github.com/aelurum/AssetStudioMod/releases/download/v0.20.0/AssetStudioModCLI_net10_linux64.zip -o "$cache/studio.zip"
+(
+    cd "$cache"
+    sha256sum -c <<'HASHES'
+6f5d4352d36795b944243eb3ec790ec37dbca6d6756e52605bc8616e042d384e  ripper.tar.xz
+76aa84569b3040ec9c5b736bfb2eaa968c9722527ad978acef3d765fae92a7d2  studio.zip
+HASHES
+)
+tar -xJf "$cache/ripper.tar.xz" -C "$tools/AssetRipper"
+unzip -oq "$cache/studio.zip" -d "$tools/AssetStudioMod"
+chmod +x "$tools/AssetStudioMod/AssetStudioModCLI"
+curl -fsSL --retry 2 https://dot.net/v1/dotnet-install.sh -o "$cache/dotnet-install.sh"
+bash "$cache/dotnet-install.sh" --runtime dotnet --version 10.0.15 --install-dir "$tools/dotnet" --no-path
+
+cat > "$tools/assetstudio" <<'STUDIO'
+#!/usr/bin/env bash
+set -euo pipefail
+directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+export DOTNET_ROOT="$directory/dotnet"
+exec "$directory/AssetStudioMod/AssetStudioModCLI" "$@"
+STUDIO
+cat > "$tools/assetripper" <<'RIPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+exec "$directory/AssetRipper/AssetRipper.GUI.Free" "$@"
+RIPPER
+chmod +x "$tools/assetstudio" "$tools/assetripper"

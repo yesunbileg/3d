@@ -1,0 +1,10 @@
+{
+  "pack-images-v1": {
+    "description": "Pack each source image explicitly with Blender's Image.pack API",
+    "baseline": true
+  },
+  "pack-all-v1": {
+    "description": "Pack image dependencies with Blender's Pack Resources operator",
+    "baseline": false
+  }
+}

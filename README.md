@@ -1,1 +1,113 @@
-any game to blender libbrary and then use them and create content
+# GameToBlend
+
+Unity-ийн зөвшөөрөлтэй asset-уудыг Blender дээр засварлах сан болгон гаргах локал хэрэгсэл. UnityPy нь эх өгөгдөл болон serialized file + PathID холбоосыг уншина. Blender нь asset бүрийг нэг `.blend` файл болгож, хадгалсан файлаа дахин нээж баталгаажуулна.
+
+## VM дээр эхлэх
+
+```bash
+cd /workspace/3d
+./bin/gametoblend gui
+```
+
+GUI-г VM-ийн график терминалаас ажиллуулна. Unity-ийн build-ийн data хавтас эсвэл bundle файл, гаралтын хавтас, ашиглах зөвшөөрлийн тэмдэглэлээ оруул. Хүсвэл asset нэрээр шүүж, AssetStudio FBX экспортыг идэвхжүүл. Гарсан мөр дээр давхар дарахад файл эсвэл тайлан нээгдэнэ.
+
+Терминалаас ажиллуулах жишээ.
+
+```bash
+./bin/gametoblend analyze "/path/to/Game_Data"
+./bin/gametoblend run "/path/to/Game_Data" \
+  --permission-note "Миний Unity төсөл" \
+  --name MyGame
+./bin/gametoblend history
+```
+
+`--only Beacon` нь asset-ийн нэр болон Unity container path-аар шүүнэ. Mesh, clip эсвэл child GameObject таарвал түүнийг эзэмшдэг эх hierarchy хамт шалгагдана. Нэг хавтсанд compiled bundle болон `.unitypackage` байвал хоёр адаптер ажиллана. Нэг bundle файлыг сонгоход хажуугийн Unity файлуудын dependency-г уншина. `--recovery` нь AssetStudioMod-ын FBX, texture хувилбаруудыг `HOLD/AssetStudio`-д нэмнэ. Checkout-оос ажиллуулахад үндсэн гаралт `output/<game>/<run>/` дотор үүснэ. `--output`-оор өөр хавтас сонгож болно.
+
+## Бэлэн сан
+
+| Төлөв | Үр дүн |
+| --- | --- |
+| READY | Засварлах `.blend`, packed texture, preview, Asset Browser catalog, эхийн холбоос, QA |
+| PREVIEW | Ойролцоо material эсвэл FBX-ээс хөрвүүлсэн засварлах `.blend` ба хийсэн шалгалтын тайлан |
+| FILE | PNG texture/sprite, RGBAHalf-ийн EXR, `.unitypackage`-ийн эх зураг эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
+| INDEXED | Эхийн material болон холбоосын бүртгэл |
+| HOLD | Дутуу холбоос, танигдаагүй формат, дэмжигдээгүй шинж эсвэл QA алдааны JSON тайлан |
+
+Blender-ийн **Edit → Preferences → File Paths → Asset Libraries** хэсэгт `blender_assets.cats.txt` байгаа run хавтсыг нэм. Каталог дотор asset бүр Collection хэлбэрээр харагдана. `asset_index.json` нь файл, SHA-256, engine хувилбар, эх PathID, dependency холбоос, шалгалтын үр дүнг харуулна. `HOLD` мөр бүрийн шалтгаан болон харгалзах логийг индексээс харж болно.
+
+Asset Browser-ийн thumbnail нь Workbench-ийн geometry болон texture дүрслэл. Индекс үүнийг `preview_kind` талбарт бичнэ. Shader-ийн metallic, roughness, гэрэл болон бусад тохиргоог Blender-ийн Material Preview эсвэл Rendered горимд харж болно.
+
+Дэмжигдсэн Action-ийг тоглуулахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй strip-үүдийг unmute хийнэ. Нэг clip хэд хэдэн Transform болон shape key удирдаж байвал ижил нэртэй strip-үүдийг хамтад нь unmute хийнэ. Asset эх pose, нүүрний эх жинтэйгээ нээгдэнэ. Legacy `ClampForever` strip сүүлийн pose-оо үргэлжлүүлэн барина.
+
+## Эхний хувилбарын хамрах хүрээ
+
+- Unity-ийн стандарт compiled bundle болон serialized asset файл. Нэг файл сонгоход зэргэлдээ Unity файл, resource-оос хамаарлыг хайна.
+- Триангуляц хийж болох mesh, UV давхаргууд, source pivot, hierarchy, vertex normal, color болон tangent. Opaque Standard, Unlit, URP-ийн дэмжигдсэн shader тохиргоог Blender node болгон хөрвүүлж, эх shader нэр болон properties-ийг хадгална.
+- Эх bind pose, bone холбоос, дөрөв хүртэлх жинтэй skin. Дэмжигдсэн Legacy болон packed clip-ийн Transform, blend shape сувгийг эх замаар нь Action-д холбоод тоглуулж шалгана. Blend shape-ийн normal эсвэл tangent delta байвал байрлалын хөрвүүлэлтийг `PREVIEW` гэж тэмдэглэнэ. Bone pointer, bind pose, bone hash, root hash, skin weight/index болон variable influence огт байхгүй боловч blend shape-тай SkinnedMeshRenderer-ийг эхийн shape key, жин ба Action-тай нь, зохиомол armature үүсгэхгүйгээр хөрвүүлнэ. Зөрүүтэй bone evidence нь HOLD.
+- Local-space, Transform дагасан энгийн LineRenderer-ийн өргөн, өнгө, материалыг шалгана. Unity simulation шаардсан particle, хөдөлгөөний түүх шаардсан trail, camera-facing line-ийн эх тохиргоо ба шалтгааныг `HOLD` тайланд хадгална.
+- GameObject-ийн эхийн өөрийн болон удамшсан active төлөв, Renderer-ийн enabled төлөвийг тусдаа хадгалж, дахин нээсэн .blend дээр эхтэй тулгана. Энгийн non-deforming renderer-ийн тогтмол visibility-г viewport болон render-д хадгална. Энгийн static mesh-ийн child GameObject дээрх эхийн CRC-аар батлагдсан binary activation clip нь render visibility болон Geometry Nodes-оор харагдах геометрийг удирдана. Эдгээрийг frame бүрийн өөрчлөлтийн зааг, завсрын утга болон loop дээр дахин нээж шалгана. Unity runtime-ийн бусад activation үйлдэл баталгаажаагүй тул PREVIEW; root, skinned, morph, effect activation болон анхнаасаа харагдах mesh-гүй тохиолдол HOLD хэвээр.
+- Legacy quaternion-ийн unit, same-hemisphere, zero-tangent source curve-ийг Action болгон хадгалж, Blender дээр append хийсний дараа key болон rotation matrix-ийг шалгана. Unity runtime interpolation тусад нь батлагдаагүй тул PREVIEW; sign discontinuity болон nonzero tangent нь HOLD. Root motion, Unity event callback, танигдаагүй animation binding, SpriteAtlas, static batching, эвдэрсэн dependency нь `HOLD`-д орно. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
+
+SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-ийн шинж, toolchain, аргын үр дүн болон алдааг хадгална. Дараагийн ижил шинжтэй asset дээр өмнө ажилласан аргыг түрүүлж туршина. Production-д ашиглах нэмэлт аргыг шалгахдаа `.venv/bin/python -m tests.qualify` ажиллуулна. Энэ команд бодит Blender round-trip тестээр баталгаажсан аргыг тухайн кодын revision, Blender болон UnityPy хувилбарт бүртгэнэ.
+
+Задлалт болон Blender worker нь сүлжээгүй bubblewrap орчинд ажиллана. Worker эх хавтсыг read-only горимоор уншина. `tools`, `index`, `run` нь worker-ийн тусгаарлалтыг эхэнд нь шалгана. History DB нээгдэхгүй бол хөрвүүлэлт үндсэн recipe-ээр үргэлжилж, тайланд шалтгааныг бичнэ. `--db`-ээр өөр SQLite файл сонгож болно. Зөвшөөрлийн тэмдэглэл нь тухайн run-ийн provenance-д хадгалагдана.
+
+## Жишээ ба суулгасан хэрэгсэл
+
+```bash
+.venv/bin/python -m tests.fixture examples/Beacon
+./bin/gametoblend run examples/Beacon --name BeaconDemo \
+  --permission-note "GameToBlend-ийн өөрийн жишээ" --recovery
+```
+
+Энэ жишээ хоёр `.blend`, PNG, WAV болон дутуу texture-тэй нэг `HOLD` тайлан үүсгэнэ. WAV-ийн alias индексэд бүртгэгдэнэ. Жишээ bundle, texture, mesh, motion, audio нь `tests/fixture.py`-ээр үүсдэг.
+
+`./bin/gametoblend tools` нь суусан хэрэгслүүдийг харуулна. VM дээр AssetStudioMod v0.20.0, AssetRipper 2.0.0, UnityPy 1.25.4 болон Blender 4.3.2 ашигласан. AssetRipper-ийг Unity project сэргээх, эх asset-ийг GUI дээр тусад нь шинжлэхэд `/workspace/tools/assetripper` командаар ажиллуулж болно. AssetStudio CLI-ийн командуудыг `/workspace/tools/assetstudio --help` харуулна. Upstream source checkout-ууд `/workspace/tools/src` дотор бий.
+
+Шинэ Linux x64 VM дээр Blender 4.3+, bubblewrap, Python, uv суусан үед `./bin/setup --unity-tools` Python dependency болон Unity хэрэгслүүдийг суулгана. Хэрэгслүүдийн байршлыг `GAMETOBLEND_TOOLS` хувьсагчаар, Blender-ийн executable-ийг `GAMETOBLEND_BLENDER` хувьсагчаар зааж болно. Суулгасан CLI нь анхдагч гаралтыг XDG data, history DB-г XDG state хавтаст хадгална.
+
+[AssetStudioMod](https://github.com/aelurum/AssetStudioMod) · [AssetRipper](https://github.com/AssetRipper/AssetRipper) · [UnityPy](https://github.com/K0lb3/UnityPy)
+
+## Эх файлын индекс
+
+`./bin/gametoblend index /path/to/Game_Data > source-index.json` нь файл хөрвүүлэхээс өмнө asset, dependency болон AnimationClip ID-ийн холбоосыг шалгана. `SOURCE_PASS` нь эхийн шалгалт давсныг заана. `diagnostics` талбарт асуудлын шалтгаан, тохирох tool болон дараагийн шалгалт бий. Индексийн зөвлөмжийг одоогоор тогтмол дүрмээр гаргадаг.
+
+## Ойролцоо material
+
+GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ.
+
+
+## Unity editor package ба FBX
+
+Unity-ээс экспортолсон `.unitypackage` доторх material, shader, texture-г GUID-аар индексжүүлнэ. Багц дотор FBX байвал шууд уншина. Тусдаа FBX-үүдтэй бол GUI дээр **SourceFiles (unitypackage)** хавтсыг сонго.
+
+```bash
+./bin/gametoblend index MyPack.unitypackage --source-files ./SourceFiles --material-preview
+./bin/gametoblend run MyPack.unitypackage --source-files ./SourceFiles \
+  --permission-note "Миний asset багц" --material-preview
+```
+
+Материалын дарааллыг `MaterialList.txt` дэх prefab болон mesh нэр, slot-ын дарааллаар онооно. Жагсаалтын mesh бүр нэг FBX mesh-тэй таарна. Нэр дэх хаалтыг хадгалж, texture-ийн нэрээр батлагдсан тайлбар болон `Uses custom shader` тэмдэглэлийг ялгана. Жагсаалтад ороогүй FBX mesh-ийн хувьд багцын material-тай эх нэрээр нь тулгана. `asset_index.json` дотор mesh бүрийн оноосон GUID, эх texture slot, ашигласан tint болон emission property харагдана. Таараагүй mesh, дутуу texture GUID, батлагдаагүй Texture2D FileID, давхардсан material нэр эсвэл зөрсөн slot-ын тоо `HOLD` шалтгаан болно. Эх зургуудыг байтаар нь хадгална. Материалд зураг холбоход TextureImporter-ийн мета өгөгдлийг шалгана.
+
+Blender эхлээд FBX-ийг импортлоод material-уудыг холбоно. Хадгалсан `.blend`-ийг дахин нээж mesh, transform/pivot, UV, bone, weight, Action keyframe болон material slot импортын үед байснаараа хадгалагдсан эсэхийг шалгана. Эдгээрийг Unity доторх prefab харагдацтай тулгахад тухайн төслийн нэмэлт өгөгдөл хэрэгтэй тул FBX гаралт `PREVIEW` төлөвтэй.
+
+Энэ хэрэгжүүлэлтэд Synty Unity-to-Godot Converter-ийн GUID-аар dependency тогтоох, prefab дотор material slot-ын дарааллыг хадгалах, tint ба emission property-г тус тусад нь оноох аргыг ашигласан. Shader нэр болон property-г эх өгөгдлөөс авдаг. Blender-ийн node урсгал дээр өөрийн хэрэгжүүлэлт ашигласан. [Судалсан хувилбар](https://github.com/DeniedWorks/synty-godot-converter/tree/e58a4b87ea3f5b6847c7ac8b14909f03a65adfed)
+
+
+## Normal болон гялбааны зураг
+
+`--material-preview` горимд дараах тохиргоог эх материал болон texture-ийн тохиргооноос уншина.
+
+- **Normal map.** `.unitypackage`-ийн `TextureImporter` tangent-space normal зураг заасан үед Blender-ийн `Normal Map` node-д Non-Color байдлаар холбоно. `flipGreenChannel` байвал G сувгийг эргүүлнэ. Height map-аас normal үүсгэдэг тохиргоо болон compiled normal-ийн swizzle нь индексэд шалгах зүйлээр гарна. [Unity-ийн normal map тохиргоо](https://docs.unity3d.com/Manual/texture-type-normal-map.html)
+- **Металл, гялбаа.** Standard болон URP Lit-ийн баталгаатай shader variant дээр `_MetallicGlossMap`-ийн R сувгийг Metallic-д холбоно. Roughness нь `1 − alpha × scale`. Сонгогдсон variant-аас хамаарч alpha нь packed map эсвэл base texture-ээс ирнэ. Standard `_GlossMapScale`, URP Lit `_Smoothness` хэрэглэнэ. [Unity Standard Metallic](https://docs.unity3d.com/Manual/StandardShaderMaterialParameterMetallic.html) · [URP Lit-ийн эх код](https://github.com/Unity-Technologies/Graphics/blob/2022.3/staging/Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl)
+- **Texture importer.** `.meta`-ийн `mipmaps.sRGBTexture` болон хуучин байрлал дахь `sRGBTexture`-ийг уншина. GUID-ийн эхний тэгүүд, material-ийн нэр хадгалагдана. Давтагдсан YAML property `HOLD` тайлбартай гарна.
+
+### Харьцуулсан хэрэгслүүд
+
+| Repo | Шалгасан хэсэг |
+| --- | --- |
+| [Unitypackage Importer](https://github.com/utagestudio/unitypackage_loader/tree/ae93f43bb4a533725e8cd14a90fce839d4f2aeda) | Standard, URP болон TextureImporter-ийн дүрэм. Хоёр shader-ийн жишээн дээр texture slot, alpha-ийн эх, scale, scalar утгуудыг тулгасан. |
+| [unitypackage_godot](https://github.com/barcoderdev/unitypackage_godot/tree/63ca781aff8ff3ab94c32f7f114fea6249e07f2b) | GUID болон fileID холбоос, Godot material-ийн хэрэглээ. Судалсан хувилбарт normal map ба smoothness-ийн зарим тохиргоо хоосон үлддэг. |
+| [Unity Asset Extractor](https://github.com/Sunberry95/Unity-Asset-Extractor/tree/85cc7c3b6c83e47a2331fbd32eb22eae9d6cb9b9) | GUID, pathname болон файл гаргах бүтэц. GameToBlend-ийн material node ба Blender QA-д тусдаа хэрэгжүүлэлт ашиглана. |
+
+- PREVIEW material-ийн баталгаажаагүй texture slot-уудыг shader input руу таамгаар холбохгүй. Эхийн pointer-оор олдсон decoded зураг, UV scale/offset, alpha channel-ийг тусдаа unconnected texture node-д pack хийнэ. Олдохгүй slot болон шалтгааныг material approximation-д бүртгэнэ.
