@@ -21,7 +21,7 @@ GUI-г VM-ийн график терминалаас ажиллуулна. Unity
 ./bin/gametoblend history
 ```
 
-`--only Beacon` нь asset-ийн нэр болон Unity container path-аар шүүнэ. `--recovery` нь AssetStudioMod-ын FBX, texture хувилбаруудыг `HOLD/AssetStudio`-д нэмнэ. Үндсэн гаралт `output/<game>/<run>/` дотор үүснэ. `--output`-оор өөр хавтас сонгож болно.
+`--only Beacon` нь asset-ийн нэр болон Unity container path-аар шүүнэ. Mesh, clip эсвэл child GameObject таарвал түүнийг эзэмшдэг эх hierarchy хамт шалгагдана. Нэг хавтсанд compiled bundle болон `.unitypackage` байвал хоёр адаптер ажиллана. Нэг bundle файлыг сонгоход хажуугийн Unity файлуудын dependency-г уншина. `--recovery` нь AssetStudioMod-ын FBX, texture хувилбаруудыг `HOLD/AssetStudio`-д нэмнэ. Checkout-оос ажиллуулахад үндсэн гаралт `output/<game>/<run>/` дотор үүснэ. `--output`-оор өөр хавтас сонгож болно.
 
 ## Бэлэн сан
 
@@ -29,12 +29,15 @@ GUI-г VM-ийн график терминалаас ажиллуулна. Unity
 | --- | --- |
 | READY | Засварлах `.blend`, packed texture, preview, Asset Browser catalog, эхийн холбоос, QA |
 | PREVIEW | Ойролцоо material эсвэл FBX-ээс хөрвүүлсэн засварлах `.blend` ба хийсэн шалгалтын тайлан |
-| FILE | PNG texture/sprite, RGBAHalf-ийн EXR эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
+| FILE | PNG texture/sprite, RGBAHalf-ийн EXR, `.unitypackage`-ийн эх зураг эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
+| INDEXED | Эхийн material болон холбоосын бүртгэл |
 | HOLD | Дутуу холбоос, танигдаагүй формат, дэмжигдээгүй шинж эсвэл QA алдааны JSON тайлан |
 
 Blender-ийн **Edit → Preferences → File Paths → Asset Libraries** хэсэгт `blender_assets.cats.txt` байгаа run хавтсыг нэм. Каталог дотор asset бүр Collection хэлбэрээр харагдана. `asset_index.json` нь файл, SHA-256, engine хувилбар, эх PathID, dependency холбоос, шалгалтын үр дүнг харуулна. `HOLD` мөр бүрийн шалтгаан болон харгалзах логийг индексээс харж болно.
 
-Дэмжигдсэн Action-ийг тоглуулахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй strip-үүдийг unmute хийнэ. Нэг clip хэд хэдэн Transform болон shape key удирдаж байвал ижил нэртэй strip-үүдийг хамтад нь unmute хийнэ. Asset эх pose, нүүрний эх жинтэйгээ нээгдэнэ.
+Asset Browser-ийн thumbnail нь Workbench-ийн geometry болон texture дүрслэл. Индекс үүнийг `preview_kind` талбарт бичнэ. Shader-ийн metallic, roughness, гэрэл болон бусад тохиргоог Blender-ийн Material Preview эсвэл Rendered горимд харж болно.
+
+Дэмжигдсэн Action-ийг тоглуулахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй strip-үүдийг unmute хийнэ. Нэг clip хэд хэдэн Transform болон shape key удирдаж байвал ижил нэртэй strip-үүдийг хамтад нь unmute хийнэ. Asset эх pose, нүүрний эх жинтэйгээ нээгдэнэ. Legacy `ClampForever` strip сүүлийн pose-оо үргэлжлүүлэн барина.
 
 ## Эхний хувилбарын хамрах хүрээ
 
@@ -47,7 +50,7 @@ Blender-ийн **Edit → Preferences → File Paths → Asset Libraries** хэ�
 
 SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-ийн шинж, toolchain, аргын үр дүн болон алдааг хадгална. Дараагийн ижил шинжтэй asset дээр өмнө ажилласан аргыг түрүүлж туршина. Production-д ашиглах нэмэлт аргыг шалгахдаа `.venv/bin/python -m tests.qualify` ажиллуулна. Энэ команд бодит Blender round-trip тестээр баталгаажсан аргыг тухайн кодын revision, Blender болон UnityPy хувилбарт бүртгэнэ.
 
-Задлалт болон Blender worker нь сүлжээгүй bubblewrap орчинд ажиллана. Worker эх хавтсыг read-only горимоор уншина. Зөвшөөрлийн тэмдэглэл нь тухайн run-ийн provenance-д хадгалагдана.
+Задлалт болон Blender worker нь сүлжээгүй bubblewrap орчинд ажиллана. Worker эх хавтсыг read-only горимоор уншина. `tools`, `index`, `run` нь worker-ийн тусгаарлалтыг эхэнд нь шалгана. History DB нээгдэхгүй бол хөрвүүлэлт үндсэн recipe-ээр үргэлжилж, тайланд шалтгааныг бичнэ. `--db`-ээр өөр SQLite файл сонгож болно. Зөвшөөрлийн тэмдэглэл нь тухайн run-ийн provenance-д хадгалагдана.
 
 ## Жишээ ба суулгасан хэрэгсэл
 
@@ -61,7 +64,7 @@ SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-
 
 `./bin/gametoblend tools` нь суусан хэрэгслүүдийг харуулна. VM дээр AssetStudioMod v0.20.0, AssetRipper 2.0.0, UnityPy 1.25.4 болон Blender 4.3.2 ашигласан. AssetRipper-ийг Unity project сэргээх, эх asset-ийг GUI дээр тусад нь шинжлэхэд `/workspace/tools/assetripper` командаар ажиллуулж болно. AssetStudio CLI-ийн командуудыг `/workspace/tools/assetstudio --help` харуулна. Upstream source checkout-ууд `/workspace/tools/src` дотор бий.
 
-Шинэ Linux x64 VM дээр Blender 4.3+, bubblewrap, Python, uv суусан үед `./bin/setup --unity-tools` Python dependency болон Unity хэрэгслүүдийг суулгана. Хэрэгслүүдийн байршлыг `GAMETOBLEND_TOOLS` хувьсагчаар өөрчилж болно.
+Шинэ Linux x64 VM дээр Blender 4.3+, bubblewrap, Python, uv суусан үед `./bin/setup --unity-tools` Python dependency болон Unity хэрэгслүүдийг суулгана. Хэрэгслүүдийн байршлыг `GAMETOBLEND_TOOLS` хувьсагчаар, Blender-ийн executable-ийг `GAMETOBLEND_BLENDER` хувьсагчаар зааж болно. Суулгасан CLI нь анхдагч гаралтыг XDG data, history DB-г XDG state хавтаст хадгална.
 
 [AssetStudioMod](https://github.com/aelurum/AssetStudioMod) · [AssetRipper](https://github.com/AssetRipper/AssetRipper) · [UnityPy](https://github.com/K0lb3/UnityPy)
 
@@ -84,7 +87,7 @@ Unity-ээс экспортолсон `.unitypackage` доторх material, sha
   --permission-note "Миний asset багц" --material-preview
 ```
 
-Материалын дарааллыг `MaterialList.txt` дэх prefab + mesh нэр, slot-ын дарааллаар онооно. Хүснэгтэд таарах mesh байхгүй бол FBX-д бичигдсэн material нэрээр багцын ганц `.mat`-тай тулгана. `asset_index.json` дотор mesh бүрийн оноосон GUID, эх texture slot, ашигласан tint болон emission property харагдана. Дутуу texture GUID, давхардсан material нэр, эсвэл зөрсөн slot-ын тоо `HOLD` шалтгаан болно.
+Материалын дарааллыг `MaterialList.txt` дэх prefab болон mesh нэр, slot-ын дарааллаар онооно. Жагсаалтын mesh бүр нэг FBX mesh-тэй таарна. Нэр дэх хаалтыг хадгалж, texture-ийн нэрээр батлагдсан тайлбар болон `Uses custom shader` тэмдэглэлийг ялгана. Жагсаалтад ороогүй FBX mesh-ийн хувьд багцын material-тай эх нэрээр нь тулгана. `asset_index.json` дотор mesh бүрийн оноосон GUID, эх texture slot, ашигласан tint болон emission property харагдана. Таараагүй mesh, дутуу texture GUID, батлагдаагүй Texture2D FileID, давхардсан material нэр эсвэл зөрсөн slot-ын тоо `HOLD` шалтгаан болно. Эх зургуудыг байтаар нь хадгална. Материалд зураг холбоход TextureImporter-ийн мета өгөгдлийг шалгана.
 
 Blender эхлээд FBX-ийг импортлоод material-уудыг холбоно. Хадгалсан `.blend`-ийг дахин нээж mesh, transform/pivot, UV, bone, weight, Action keyframe болон material slot импортын үед байснаараа хадгалагдсан эсэхийг шалгана. Эдгээрийг Unity доторх prefab харагдацтай тулгахад тухайн төслийн нэмэлт өгөгдөл хэрэгтэй тул FBX гаралт `PREVIEW` төлөвтэй.
 

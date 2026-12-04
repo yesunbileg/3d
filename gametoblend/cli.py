@@ -1,19 +1,28 @@
 import argparse
 import json
+import os
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from .analyzer import analyze
 from .indexing import source_index
-from .isolation import PROJECT, TOOL_DIR
+from .isolation import PROJECT, TOOL_DIR, check_isolation
 from .learning import Experience
 from .pipeline import run, toolchain
 
 
-DEFAULT_OUTPUT = PROJECT / "output"
-DEFAULT_DB = PROJECT / "learning" / "experience.db"
+if (PROJECT / "bin" / "gametoblend").is_file():
+    DEFAULT_OUTPUT = PROJECT / "output"
+    DEFAULT_DB = PROJECT / "learning" / "experience.db"
+else:
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share").expanduser()
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state").expanduser()
+    DEFAULT_OUTPUT = data / "gametoblend" / "output"
+    DEFAULT_DB = state / "gametoblend" / "experience.db"
 
 
 def parser():
@@ -62,8 +71,9 @@ def show_tools():
     print(toolchain(), flush=True)
     for name, path in binaries.items():
         print(f"{name}  {path if path and Path(path).exists() else 'unavailable'}")
-    if Path(binaries["AssetRipper"]).exists():
-        subprocess.run([binaries["AssetRipper"], "--version"], check=True)
+    with tempfile.TemporaryDirectory(prefix="gametoblend-tools-") as directory:
+        check_isolation(Path(directory))
+    print("Asset worker isolation ready")
 
 
 def main(argv=None):
@@ -85,7 +95,11 @@ def main(argv=None):
             print(path)
             return 2 if sum(index["summary"].get(status, 0) for status in ("READY", "FILE", "PREVIEW")) == 0 else 0
         elif args.command == "history":
-            print_json(Experience(args.db).inspect())
+            try:
+                report = Experience(args.db).inspect()
+            except (OSError, sqlite3.Error) as exc:
+                raise RuntimeError(f"Cannot read experience database {args.db}. Use --db to select a readable SQLite file. {exc}") from exc
+            print_json(report)
         elif args.command == "tools":
             show_tools()
         elif args.command == "gui":

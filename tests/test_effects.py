@@ -14,12 +14,12 @@ def color(r, g, b, a):
     return dict(zip("rgba", (r, g, b, a), strict=True))
 
 
-def fixture(tmp_path):
+def fixture(tmp_path, *, line_enabled=True):
     src = tmp_path / "effects.bundle"
     shader = filled(version_tree("Shader"))
     shader["m_ParsedForm"]["m_Name"] = "Unlit/Color"
     line = filled(version_tree("LineRenderer"), {
-        "m_GameObject": ptr(1), "m_Enabled": True, "m_Materials": [ptr(40)],
+        "m_GameObject": ptr(1), "m_Enabled": line_enabled, "m_Materials": [ptr(40)],
         "m_Positions": [vec(1, 2, 0), vec(4, 2, 0)],
     })
     parameters = line["m_Parameters"]
@@ -146,3 +146,20 @@ def test_effect_line_round_trip_and_hold_report(tmp_path, recipe):
         report = json.loads((library / entry["report"]).read_text())
         assert report["effects"] == entry["effects"]
         assert "file" not in entry
+
+
+def test_disabled_line_renderer_preserves_viewport_state(tmp_path):
+    from gametoblend.isolation import worker
+
+    source = fixture(tmp_path, line_enabled=False)
+    library, index = run(source, tmp_path / "out", tmp_path / "history.db", "Original line fixture",
+                         only="Fixture Line Effect")
+    line, = index["entries"]
+    assert line["status"] == "READY" and "static_viewport_visibility" in line["qa"]
+    assert not line["effects"][0]["initially_enabled"]
+    sample = 'import bpy; line, = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]; assert line.hide_render and not line.visible_get()'
+    blender = blender_executable()
+    log = tmp_path / "line-visibility.log"
+    status = worker([blender, "-b", "--threads", "2", "--disable-autoexec", library / line["file"],
+                     "--python-exit-code", "90", "--python-expr", sample], tmp_path, log, extras=(blender.parent,))
+    assert status == 0, log.read_text()

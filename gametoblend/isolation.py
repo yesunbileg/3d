@@ -66,3 +66,11 @@ def worker(command, staging, log, *, source=None, extras=(), timeout=900):
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
             raise
+
+
+def check_isolation(staging, *, source=None, extras=()):
+    log = staging / "isolation-check.log"
+    status = worker([sys.executable, "-c", "pass"], staging, log, source=source, extras=extras, timeout=15)
+    if status:
+        detail = log.read_text(errors="replace").strip()[-1200:]
+        raise RuntimeError(f"Asset worker isolation could not start (exit {status}). {detail}")

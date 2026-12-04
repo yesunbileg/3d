@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import sys
 
 import pytest
 from PIL import Image
@@ -26,7 +27,7 @@ def test_unity_round_trip(tmp_path, recipe):
         recovery=recipe == "pack-images-v1" and RECOVERY_MODEL.is_file(), timeout=180,
     )
     assert file_hash(bundle) == original_hash
-    assert index["summary"] == {"READY": 2, "FILE": 3, "HOLD": 1}
+    assert index["summary"] == {"READY": 2, "FILE": 3, "HOLD": 1, "PREVIEW": 0}
     assert index["profile"]["unity_versions"] == ["2021.3.0f1"]
     assert (library / "blender_assets.cats.txt").is_file()
     assert json.loads((library / "asset_index.json").read_text()) == index
@@ -36,6 +37,7 @@ def test_unity_round_trip(tmp_path, recipe):
         assert asset["recipe"] == recipe
         assert asset["status"] == "READY"
         assert "packed_images" in asset["qa"]
+        assert asset["preview_kind"] == "workbench_geometry_texture"
         assert (library / asset["preview"]).is_file()
         assert file_hash(library / asset["file"]) == asset["sha256"]
         assert len({tuple(ref["container_chain"]) for ref in asset["dependencies"].values()}) == 2
@@ -60,7 +62,7 @@ def test_unknown_and_selected_file(tmp_path):
     unsupported.write_text("Not a Unity file")
     assert analyze(unsupported)[2]["engine"] == "unknown"
     path, index = run(unsupported, tmp_path / "out", tmp_path / "history.db", NOTE)
-    assert index["summary"] == {"READY": 0, "FILE": 0, "HOLD": 1}
+    assert index["summary"] == {"READY": 0, "FILE": 0, "HOLD": 1, "PREVIEW": 0}
     assert not list(path.rglob("*.blend"))
     selected = analyze(src / "beacons.bundle")[2]
     assert selected["engine"] == "unity"
@@ -107,6 +109,153 @@ def test_source_index_preserves_clip_links_without_exports(tmp_path):
     assert calibration["next_tool"] == "Blender"
     assert entries["Incomplete Beacon"]["diagnostics"][0]["code"] == "source_dependency"
     assert all("file" not in entry and "spec" not in entry and "staged_file" not in entry for entry in index["entries"])
+
+
+@pytest.mark.parametrize("query, owner, dependency, kind", [
+    ("Beacon Body", "Survey Beacon", "Beacon Body", "Mesh"),
+    ("Lift Signal", "Calibration Beacon", "Lift Signal", "AnimationClip"),
+    ("Slider", "Calibration Beacon", None, None),
+])
+def test_filter_discovers_source_owners(tmp_path, query, owner, dependency, kind):
+    from gametoblend.indexing import source_index
+
+    source = make_fixture(tmp_path / "input")
+    index = source_index(source, only=query)
+    rows = {row["name"]: row for row in index["entries"]}
+    assert rows[owner]["status"] == "SOURCE_PASS"
+    if dependency:
+        ref = rows[dependency]["source"]
+        assert rows[dependency]["status"] == "INDEXED"
+        assert ref["class"] == kind and ref["id"] in rows[owner]["dependencies"]
+    holds = [row["name"] for row in index["entries"] if row["status"] == "HOLD"]
+    assert holds == (["Incomplete Beacon"] if kind == "Mesh" else [])
+
+
+def test_native_renderer_and_filter_ownership(tmp_path):
+    source = make_fixture(tmp_path / "input", component_reuse=True)
+    library, index = run(source, tmp_path / "out", tmp_path / "history.db", NOTE)
+    rows = {row["name"]: row for row in index["entries"]}
+    for name, path_id in (("Wrong Renderer Owner", 4), ("Wrong MeshFilter Owner", 3)):
+        row = rows[name]
+        assert row["status"] == "HOLD" and "file" not in row
+        assert f"PathID {path_id} declares GameObject PathID 1" in row["reasons"][0]
+    for name in ("Survey Beacon", "Legal Shared Mesh"):
+        row = rows[name]
+        assert row["status"] == "READY" and (library / row["file"]).is_file()
+        assert any(ref["class"] == "Mesh" and ref["path_id"] == "5" for ref in row["dependencies"].values())
+
+
+def test_native_preview_counts_as_cli_success(tmp_path, capsys):
+    from gametoblend.cli import main
+
+    source = make_fixture(tmp_path / "input", legacy_rotation=True)
+    code = main(["run", str(source), "--output", str(tmp_path / "out"), "--db", str(tmp_path / "history.db"),
+                 "--permission-note", NOTE, "--only", "Calibration Beacon"])
+    assert code == 0
+    lines = capsys.readouterr().out.splitlines()
+    library = Path(lines[-1])
+    assert json.loads((library / "asset_index.json").read_text())["summary"]["PREVIEW"] == 1
+
+
+@pytest.mark.parametrize("recipe", list(METHODS))
+def test_legacy_clamp_forever_holds_evaluated_last_pose(tmp_path, recipe):
+    source = make_fixture(tmp_path / "input", wrap_mode=8)
+    library, index = run(source, tmp_path / "out", tmp_path / "history.db", NOTE, only="Lift Signal", recipe=recipe)
+    asset, = index["entries"]
+    assert asset["status"] == "READY", asset.get("reasons")
+    assert "action_clamp_forever" in asset["qa"]
+    sample = tmp_path / "check_clamp.py"
+    sample.write_text("""
+import bpy
+from math import isclose
+
+obj, = [obj for obj in bpy.context.scene.objects if obj.get("unity_name") == "Slider"]
+strip, = [strip for track in obj.animation_data.nla_tracks for strip in track.strips
+          if strip.action.get("unity_name") == "Lift Signal"]
+strip.mute = False
+scene = bpy.context.scene
+for frame, expected in ((1, .85), (19, 1.15), (31, .95), (32, .95), (60, .95)):
+    scene.frame_set(frame)
+    z = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).location.z
+    assert isclose(z, expected, abs_tol=.00015), ("PathID 19", frame, expected, z)
+""")
+    exe = blender_executable()
+    log = tmp_path / "clamp.log"
+    assert worker([exe, "--background", "--threads", "2", "--disable-autoexec", library / asset["file"],
+                   "--python-exit-code", "90", "--python", sample], tmp_path, log, extras=(exe.parent,)) == 0, log.read_text()
+
+
+def test_corrupt_history_keeps_original_and_allows_conversion(tmp_path, capsys):
+    from gametoblend.cli import main
+
+    db = tmp_path / "history.db"
+    db.write_bytes(b"Original unreadable SQLite file")
+    assert main(["history", "--db", str(db)]) == 1
+    assert "Cannot read experience database" in capsys.readouterr().err
+    source = make_fixture(tmp_path / "input")
+    _, index = run(source, tmp_path / "out", db, NOTE, only="Survey Beacon")
+    assert index["summary"]["READY"] == 1
+    assert "not a database" in index["experience_warnings"][0]
+    assert db.read_bytes() == b"Original unreadable SQLite file"
+
+
+def test_isolation_startup_error_is_not_an_asset_hold(tmp_path, monkeypatch, capsys):
+    from gametoblend.cli import main
+    from gametoblend import isolation
+
+    def fail_worker(command, staging, log, **options):
+        assert command[0] == sys.executable
+        log.write_text("bwrap: NETLINK_ROUTE socket: Operation not permitted\n")
+        return 1
+
+    monkeypatch.setattr(isolation, "worker", fail_worker)
+    source = make_fixture(tmp_path / "input")
+    assert main(["run", str(source), "--output", str(tmp_path / "out"), "--db", str(tmp_path / "history.db"),
+                 "--permission-note", NOTE]) == 1
+    error = capsys.readouterr().err
+    assert "isolation could not start" in error and "NETLINK_ROUTE" in error
+    assert not list((tmp_path / "out").rglob("asset_index.json"))
+
+
+def test_interrupted_blender_worker_resumes_unstarted_assets(tmp_path, monkeypatch):
+    from gametoblend import pipeline
+    from gametoblend.common import dump, read
+
+    (tmp_path / "logs").mkdir()
+    started = []
+
+    def result(uid):
+        return {"id": uid, "checks": ["geometry"], "file": f"{uid}.blend", "preview": f"{uid}.png"}
+
+    def worker_result(command, stage, log, **kwargs):
+        request, response = (stage / name for name in command[-2:])
+        batch = [(job["id"], job["recipe"]) for job in read(request)]
+        started.append(batch)
+        log.touch()
+        if len(started) == 1:
+            dump(response.with_suffix(".active"), "failed")
+            dump(response, [result("first")])
+            return -6
+        dump(response, [result(uid) for uid, _ in batch])
+        return 0
+
+    monkeypatch.setattr(pipeline, "worker", worker_result)
+    monkeypatch.setattr(pipeline, "blender_executable", lambda: Path("/usr/bin/blender"))
+    baseline = "pack-images-v1"
+    entries = [{"id": uid, "category": "Objects", "status": "BUILD", "features": {}, "spec": uid}
+               for uid in ("first", "failed", "later")]
+    attempts = pipeline.compile_assets(entries, tmp_path, tmp_path, {"Objects": "catalog"}, None,
+                                       "run", "tools", "revision", baseline, 5, lambda _: None, pytest.fail)
+    assert started == [[("first", baseline), ("failed", baseline), ("later", baseline)], [("later", baseline)]]
+    assert {entry["id"]: entry["status"] for entry in entries} == {"first": "READY", "failed": "HOLD", "later": "READY"}
+    assert [(row[1], row[4]) for row in attempts] == [("first", "PASS"), ("failed", "FAIL"), ("later", "PASS")]
+
+
+def test_category_matches_mongolian_source_labels():
+    from gametoblend.common import category
+
+    assert category("Ургамал_01") == "Nature"
+    assert category("Хотын БАРИЛГА") == "Buildings"
 
 
 def test_custom_material_preview_has_explicit_status(tmp_path):

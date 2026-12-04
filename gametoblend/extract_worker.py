@@ -7,27 +7,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gametoblend.common import dump, error_text, read
 from gametoblend.unity import extract
+from gametoblend.unitypackage import prepare
 
 
 stage = Path(sys.argv[1])
 request = read(stage / "input.json")
 root = Path("/game-input")
+entries, inventory, versions, errors = [], Counter(), [], []
 if request["files"].get("unity-native"):
-    result = extract(root, stage, request["files"], request.get("only"), request.get("selected_file"),
-                     index_only=request.get("index_only", False), material_preview=request.get("material_preview", False))
-else:
-    from gametoblend.unitypackage import prepare
+    try:
+        native = extract(root, stage, request["files"], request.get("only"), request.get("selected_file"),
+                         index_only=request.get("index_only", False), material_preview=request.get("material_preview", False))
+    except Exception as exc:
+        errors.append({"source": request.get("selected_file") or "Unity native input", "reason": error_text(exc)})
+    else:
+        entries.extend(native["entries"])
+        inventory.update(native["inventory"])
+        versions.extend(native["unity_versions"])
+        errors.extend(native["errors"])
 
-    entries, inventory, errors = [], Counter(), []
-    external = Path(request["source_files"]) if request.get("source_files") else None
-    for relative in request["files"]["unity-package"]:
-        try:
-            assets, count = prepare(root, stage, relative, external=external, only=request.get("only"),
-                                    index_only=request.get("index_only", False), preview=request.get("material_preview", False))
-        except Exception as exc:
-            errors.append({"source": relative, "reason": error_text(exc)})
-        else:
-            entries.extend(assets)
-            inventory.update(count)
-    result = {"entries": entries, "inventory": dict(inventory), "unity_versions": [], "errors": errors}
+external = Path(request["source_files"]) if request.get("source_files") else None
+for relative in request["files"].get("unity-package", []):
+    try:
+        assets, count = prepare(root, stage, relative, external=external, only=request.get("only"),
+                                index_only=request.get("index_only", False), preview=request.get("material_preview", False))
+    except Exception as exc:
+        errors.append({"source": relative, "reason": error_text(exc)})
+    else:
+        entries.extend(assets)
+        inventory.update(count)
+result = {"entries": entries, "inventory": dict(inventory), "unity_versions": versions, "errors": errors}
 dump(stage / "extraction.json", result)

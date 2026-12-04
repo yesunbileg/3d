@@ -228,7 +228,8 @@ def tone():
     return result.getvalue()
 
 
-def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False, hidden_child=False, hdr=False, extra_maps=False, legacy_rotation=False):
+def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False, hidden_child=False, hdr=False,
+                 extra_maps=False, legacy_rotation=False, wrap_mode=1, component_reuse=False):
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     shader_tree = version_tree("Shader")
@@ -243,7 +244,7 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False
         ],
         "m_PreInfinity": 2, "m_PostInfinity": 2, "m_RotationOrder": 4,
     }
-    clip.update(m_Name="Lift Signal", m_Legacy=True, m_SampleRate=30, m_WrapMode=1,
+    clip.update(m_Name="Lift Signal", m_Legacy=True, m_SampleRate=30, m_WrapMode=wrap_mode,
                 m_PositionCurves=[{"curve": curve, "path": "Stand/Slider"}])
     if legacy_rotation:
         # Unit source quaternions in Unity XYZW order; zero-slope Hermite samples.
@@ -378,6 +379,23 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False
         }))
         images[101] = ("Texture2D", texture | {"m_ColorSpace": 0, "m_Name": "Metal", "image data": bytes((128, 0, 0, 192)) * 1024,
                                             "m_StreamData": {"offset": 0, "size": 0, "path": ""}})
+    if component_reuse:
+        mesh = objects[5][1]
+        mesh["m_IndexBuffer"] = struct.pack("<7H", 0, 1, 3, 2, 4, 5, 6)
+        mesh["m_SubMeshes"][0].update(firstByte=0, indexCount=4, topology=1, baseVertex=0)
+        mesh["m_SubMeshes"][1].update(firstByte=8, indexCount=3, topology=0, baseVertex=0)
+        objects.update({
+            301: ("GameObject", game_object("Wrong Renderer Owner", 302, 303, 4)),
+            302: ("Transform", transform(301, (3, 0, 0))),
+            303: ("MeshFilter", {"m_GameObject": ptr(301), "m_Mesh": ptr(5)}),
+            310: ("GameObject", game_object("Legal Shared Mesh", 311, 312, 313)),
+            311: ("Transform", transform(310, (6, 0, 0))),
+            312: ("MeshFilter", {"m_GameObject": ptr(310), "m_Mesh": ptr(5)}),
+            313: ("MeshRenderer", objects[4][1] | {"m_GameObject": ptr(310)}),
+            320: ("GameObject", game_object("Wrong MeshFilter Owner", 321, 3, 322)),
+            321: ("Transform", transform(320, (9, 0, 0))),
+            322: ("MeshRenderer", objects[4][1] | {"m_GameObject": ptr(320)}),
+        })
     (path / "beacons.bundle").write_bytes(bundle({
         CAB: (serialize(objects, externals=(MATERIAL_CAB,)), 4),
         MATERIAL_CAB: (serialize(images), 4),

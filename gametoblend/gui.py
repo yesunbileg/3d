@@ -131,7 +131,10 @@ class Window(ttk.Frame):
             self.library, index = payload
             self.open_button.configure(state="normal")
             for entry in index["entries"]:
-                details = entry.get("file") or " · ".join(entry.get("reasons", []))
+                reasons = entry.get("reasons", []) + entry.get("preview_reasons", [])
+                for mapping in entry.get("material_approximations", []):
+                    reasons.extend(mapping.get("reasons", []))
+                details = " · ".join(dict.fromkeys(filter(None, [entry.get("file"), *reasons])))
                 row = self.tree.insert("", "end", values=(entry["name"], entry["status"], details))
                 self.entries[row] = entry
             self.status.set(" · ".join(f"{k} {v}" for k, v in index["summary"].items()) + f"   |   {self.library}")

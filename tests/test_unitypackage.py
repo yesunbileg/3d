@@ -13,6 +13,7 @@ from gametoblend.isolation import blender_executable, worker
 from gametoblend.materials import plan_material
 from gametoblend.pipeline import run
 from gametoblend.unitypackage import PackArchive, parse_material_list, unity_yaml
+from tests.fixture import make_fixture
 
 
 SHADER = "c" * 32
@@ -104,7 +105,7 @@ def material(name, textures, colors, floats, *, keywords=(), texture_scales=None
     return ("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!21 &2100000\n" + body).encode()
 
 
-def pack(path, model=None, *, include_glow=True, include_list=True, assets=None, importers=None):
+def pack(path, model=None, *, include_glow=True, include_list=True, assets=None, importers=None, missing_meta=()):
     slots = {
         SHADER: ("Assets/Fixture/PaintedGlow.shader", b'Shader "Fixture/Painted Glow" { }\n'),
         BASE: ("Assets/Fixture/Panel Atlas.png", png((10, 82, 144, 255))),
@@ -129,6 +130,8 @@ def pack(path, model=None, *, include_glow=True, include_list=True, assets=None,
         for guid, (pathname, data) in slots.items():
             meta = f"fileFormatVersion: 2\nguid: {guid}\n{importers.get(guid, '')}".encode()
             for member, payload in [("asset", data), ("asset.meta", meta), ("pathname", pathname.encode())]:
+                if member == "asset.meta" and guid in missing_meta:
+                    continue
                 info = tarfile.TarInfo(f"{guid}/{member}")
                 info.size = len(payload)
                 archive.addfile(info, BytesIO(payload))
@@ -154,7 +157,7 @@ def test_editor_package_to_blender(tmp_path, mode):
     library, result = run(archive, tmp_path / "out", tmp_path / "history.db", NOTE, source_files=source_files,
                           material_preview=True, timeout=120)
     assert file_hash(archive) == source_sha
-    assert result["summary"] == {"READY": 0, "FILE": 0, "HOLD": 0, "PREVIEW": 1}
+    assert result["summary"] == {"READY": 0, "FILE": 2, "HOLD": 0, "PREVIEW": 1, "INDEXED": 2}
     model = next(entry for entry in result["entries"] if entry["name"] == "TrialScanner")
     assert model["status"] == "PREVIEW"
     actual = model["material_bindings"]["ScannerSurface"]
@@ -178,6 +181,83 @@ def test_package_missing_texture_and_conflicting_slot_order(tmp_path):
     assert GLOW in reasons[0] and "no image payload" in reasons[0]
     with pytest.raises(Hold, match="Conflicting MaterialList"):
         parse_material_list(ORDER + ORDER.replace("Lit Panel", "Another Material"))
+
+
+def test_mixed_directory_runs_both_adapters(tmp_path):
+    source = make_fixture(tmp_path / "mixed")
+    model = make_fbx(tmp_path / "SourceFiles", ("Lit Panel", "Casing"))
+    package = pack(source / "Companion.unitypackage", include_list=False)
+    assert analyze(source)[2]["engine"] == "unity-mixed"
+    assert analyze(source / "beacons.bundle")[2]["engine"] == "unity"
+
+    index = source_index(source, source_files=model.parent, material_preview=True)
+    assert {entry["source"]["file"] for entry in index["entries"]} >= {"beacons.bundle", package.name}
+    _, result = run(source, tmp_path / "out", tmp_path / "history.db", NOTE,
+                    source_files=model.parent, material_preview=True)
+    rows = {entry["name"]: entry for entry in result["entries"]}
+    assert rows["Survey Beacon"]["status"] == "READY"
+    assert rows["TrialScanner"]["status"] == "PREVIEW"
+    assert rows["TrialScanner"]["source"]["file"] == package.name
+
+
+@pytest.mark.parametrize("declared_slot, mesh_name, expected", [
+    ("Brick (Dark)", "ScannerSurface", "PREVIEW"),
+    ("Brick (Dark)", "UnmatchedSurface", "HOLD"),
+    ("Brick (Unexpected)", "ScannerSurface", "HOLD"),
+])
+def test_material_list_requires_evidence_for_parentheses_and_meshes(tmp_path, declared_slot, mesh_name, expected):
+    model = make_fbx(tmp_path / "SourceFiles", ("Brick", "Casing"))
+    order = ORDER.replace("ScannerSurface", mesh_name).replace("Lit Panel (Panel Atlas)", declared_slot)
+    other = "2" * 32
+    assets = {
+        PANEL: ("Assets/Fixture/Dark.mat", material("Brick (Dark)", {"_Base_Texture": BASE}, {}, {})),
+        other: ("Assets/Fixture/Plain.mat", material("Brick", {"_Base_Texture": BASE}, {}, {})),
+        SLOTS: ("Assets/Fixture/MaterialList.txt", order.encode()),
+    }
+    archive = pack(tmp_path / "Bricks.unitypackage", model, assets=assets)
+    _, index = run(archive, tmp_path / "out", tmp_path / "history.db", NOTE, only="TrialScanner", material_preview=True)
+    asset, = index["entries"]
+    assert asset["status"] == expected, asset.get("reasons")
+    if expected == "PREVIEW":
+        assigned = asset["material_bindings"][mesh_name]["slots"][0]
+        assert asset["dependencies"][assigned]["guid"] == PANEL
+    elif mesh_name == "UnmatchedSurface":
+        assert "matches 0 FBX polygon meshes" in " ".join(asset["reasons"])
+    else:
+        assert declared_slot in " ".join(asset["reasons"])
+
+
+@pytest.mark.parametrize("failure", ["oversized", "missing", "file-id"])
+def test_unverified_texture_import_metadata_is_explicit_hold(tmp_path, failure):
+    textures = {"_Base_Texture": BASE}
+    panel = material("Lit Panel", textures, {}, {})
+    if failure == "file-id":
+        panel = panel.replace(b"fileID: 2800000", b"fileID: 21300000")
+    meta = {BASE: "#" + "x" * (8 * 1024 * 1024)} if failure == "oversized" else {}
+    archive = pack(tmp_path / "Metadata.unitypackage", assets={PANEL: ("Assets/Panel.mat", panel)},
+                   importers=meta, missing_meta=(BASE,) if failure == "missing" else ())
+    index = source_index(archive, material_preview=True)
+    row = next(row for row in index["entries"] if row["source"].get("guid") == PANEL)
+    expected = {"oversized": "exceeds the", "missing": "no readable asset.meta", "file-id": "FileID 21300000"}
+    assert row["status"] == "HOLD" and expected[failure] in row["reasons"][0]
+
+
+def test_editor_package_keeps_original_texture_bytes(tmp_path):
+    image = Image.new("I;16", (4, 4), 19000)
+    data = BytesIO()
+    image.save(data, format="PNG")
+    payload = data.getvalue()
+    loose = "2" * 32
+    model = make_fbx(tmp_path / "SourceFiles")
+    archive = pack(tmp_path / "Textures.unitypackage", model,
+                   assets={BASE: ("Assets/Fixture/Panel Atlas.png", payload),
+                           loose: ("Assets/Fixture/Standalone.png", payload)})
+    library, index = run(archive, tmp_path / "out", tmp_path / "history.db", NOTE, material_preview=True)
+    rows = {row["name"]: row for row in index["entries"]}
+    assert rows["TrialScanner"]["status"] == "PREVIEW", rows["TrialScanner"].get("reasons")
+    for name in ("Panel Atlas", "Standalone"):
+        assert rows[name]["status"] == "FILE"
+        assert (library / rows[name]["file"]).read_bytes() == payload
 
 
 def test_package_rejects_duplicate_guid_member(tmp_path):
@@ -248,6 +328,7 @@ def test_editor_pbr_maps_from_verified_shader_inputs(tmp_path, shader, keyword, 
                       + ("    convertToNormalMap: 1\n" if albedo_alpha else "")),
         metal_guid: "TextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n",
     }
+    assets[SLOTS] = ("Assets/Fixture/MaterialList.txt", ORDER.replace("Panel Atlas", "Panels").encode())
     path = pack(tmp_path / "PBR.unitypackage", model, assets=assets, importers=importers)
     library, manifest = run(path, tmp_path / "out", tmp_path / "pbr.db", NOTE,
                             material_preview=True, only="TrialScanner", timeout=120)

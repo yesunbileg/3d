@@ -17,6 +17,8 @@ MEMBER = re.compile(r"(?:\./)?([0-9a-fA-F]{32})/(pathname|asset|asset\.meta)")
 TEXTURE_TYPES = {".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp"}
 SUPPORT_TYPES = {".fbx": "FBX", ".mat": "Material", ".shader": "Shader"}
 BUILTIN_STANDARD = ("0000000000000000f000000000000000", "46")
+MAX_TEXT_BYTES = 8 * 1024 * 1024
+MAIN_TEXTURE_FILE_ID = "2800000"
 
 
 class UnityYamlLoader(yaml.BaseLoader):
@@ -100,9 +102,8 @@ def parse_material_list(text):
         else:
             if mesh is None:
                 raise Hold("MaterialList slot has no mesh")
-            # The optional suffix is a hint such as "(Uses custom shader)".
-            name, _, suffix = value.rpartition(" (")
-            slots.append(name if name and suffix.endswith(")") else value)
+            # Parentheses can belong to either the source material name or a texture hint.
+            slots.append(value)
     save(slots)
     return result
 
@@ -112,6 +113,7 @@ class PackArchive:
         self.path = path
         self.assets = {}
         self.has_payload = set()
+        self.sizes = {}
         seen = set()
         with tarfile.open(path, mode="r|gz") as archive:
             for member in archive:
@@ -122,6 +124,7 @@ class PackArchive:
                 if not member.isfile() or (guid, field) in seen:
                     raise Hold(f"Invalid or repeated package member {guid}/{field}")
                 seen.add((guid, field))
+                self.sizes[guid, field] = member.size
                 if field == "pathname":
                     if member.size > 4096:
                         raise Hold(f"Invalid pathname length for GUID {guid}")
@@ -149,9 +152,19 @@ class PackArchive:
                     if guid in files and field == "asset":
                         with files[guid].open("wb") as out:
                             shutil.copyfileobj(handle, out)
-                    elif (field == "asset.meta" or guid in text_assets) and member.size <= 8 * 1024 * 1024:
+                    elif (field == "asset.meta" or guid in text_assets) and member.size <= MAX_TEXT_BYTES:
                         records.setdefault(guid, {})[field] = handle.read()
         return records
+
+    def require_text(self, records, guid, field):
+        path = self.assets[guid]
+        size = self.sizes.get((guid, field), 0)
+        if size > MAX_TEXT_BYTES:
+            raise Hold(f"{path} GUID {guid}/{field} exceeds the {MAX_TEXT_BYTES}-byte text limit ({size} bytes)")
+        content = records.get(guid, {}).get(field)
+        if not content:
+            raise Hold(f"{path} GUID {guid} has no readable {field} payload")
+        return content
 
 
 class Materials:
@@ -178,9 +191,8 @@ class Materials:
         path = self.package.assets.get(guid)
         if path is None or path.suffix.casefold() not in TEXTURE_TYPES or guid not in self.package.has_payload:
             raise Hold(f"Texture GUID {guid} has no image payload in this package")
-        meta = self.records.get(guid, {}).get("asset.meta")
-        meta = unity_yaml(meta) if meta else {}
-        if str(meta.get("guid", guid)).casefold() != guid:
+        meta = unity_yaml(self.package.require_text(self.records, guid, "asset.meta"))
+        if str(meta.get("guid", "")).casefold() != guid:
             raise Hold(f"Texture metadata GUID disagrees with package GUID {guid}")
         importer = meta.get("TextureImporter", {})
         settings = importer.get("textureSettings", {})
@@ -202,22 +214,20 @@ class Materials:
             "alpha_from_input": int(importer.get("alphaUsage", 1)) == 1,
         }
         if not self.index_only:
-            target = self.stage / "images" / f"{self.identity(guid)}.png"
-            target.parent.mkdir(exist_ok=True)
-            with Image.open(self.extracted[guid]) as img:
-                img = img.convert("RGBA")
-                img.save(target, format="PNG")
-                result.update(size=list(img.size), path=target.relative_to(self.stage).as_posix(),
-                              sha256=file_hash(target))
+            result.update(self.image_payload(guid))
         self.images[guid] = result
         return result
 
+    def image_payload(self, guid):
+        path = self.extracted[guid]
+        with Image.open(path) as image:
+            size = list(image.size)
+            image.verify()
+        return {"size": size, "path": path.relative_to(self.stage).as_posix(), "sha256": file_hash(path)}
+
     def material_record(self, guid):
         path = self.package.assets[guid]
-        records = self.records.get(guid, {})
-        if "asset" not in records:
-            raise Hold(f"Material GUID {guid} has no readable .mat payload")
-        obj = unity_yaml(records["asset"]).get("Material")
+        obj = unity_yaml(self.package.require_text(self.records, guid, "asset")).get("Material")
         if not isinstance(obj, dict):
             raise Hold(f"{path} does not contain a Unity Material")
         return obj
@@ -230,7 +240,7 @@ class Materials:
         if (shader_guid, shader_id) == BUILTIN_STANDARD:
             shader = "Standard"
         elif self.package.assets.get(shader_guid, PurePosixPath()).suffix.casefold() == ".shader":
-            code = self.records.get(shader_guid, {}).get("asset", b"")
+            code = self.package.require_text(self.records, shader_guid, "asset")
             declaration = re.search(rb'(?m)^\s*Shader\s+"([^"\r\n]+)"', code)
             if declaration:
                 shader = declaration[1].decode("utf-8")
@@ -259,12 +269,16 @@ class Materials:
                   for key, value in properties(props.get("m_Colors")).items()}
         floats = {key: float(value) for key, value in properties(props.get("m_Floats")).items()}
         ints = {key: int(value) for key, value in properties(props.get("m_Ints")).items()}
-        keywords = obj.get("m_ValidKeywords") or obj.get("m_ShaderKeywords") or []
+        keywords = obj.get("m_ValidKeywords")
+        if keywords is None:
+            keywords = obj.get("m_ShaderKeywords") or []
         images = {}
 
         def resolve_texture(slot, usage="color"):
             pointer = textures[slot]["reference"]
             target = pointer["guid"]
+            if pointer["file_id"] != MAIN_TEXTURE_FILE_ID:
+                raise Hold(f"Texture slot {slot!r} GUID {target} FileID {pointer['file_id']} does not identify a supported main Texture2D")
             image = self.texture(target)
             if usage == "normal" and not image["authored_normal"]:
                 return None
@@ -326,13 +340,17 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
     material_text = None
     list_source = None
     if lists:
+        if lists[0].stat().st_size > MAX_TEXT_BYTES:
+            raise Hold(f"MaterialList {lists[0].name} exceeds the {MAX_TEXT_BYTES}-byte text limit")
         material_text = lists[0].read_text(encoding="utf-8-sig")
         list_source = lists[0].relative_to(external).as_posix()
     elif internal_lists:
         guid = internal_lists[0]
-        material_text = records.get(guid, {}).get("asset", b"").decode("utf-8-sig")
+        material_text = archive.require_text(records, guid, "asset").decode("utf-8-sig")
         list_source = str(archive.assets[guid])
-    order = parse_material_list(material_text) if material_text else {}
+    order = parse_material_list(material_text) if material_text is not None else {}
+    if list_source and not order:
+        raise Hold(f"MaterialList {list_source} contains no prefab and mesh slot declarations")
     library = defaultdict(list)
     entries = []
     converter = Materials(archive, relative, records, extracted, staging, index_only, preview)
@@ -355,6 +373,24 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
             entry.update(status="HOLD", reasons=[error_text(exc)])
         if selected(path) or selected(entry["name"]):
             entries.append(entry)
+
+    for guid, path in sorted(archive.assets.items()):
+        if path.suffix.casefold() not in TEXTURE_TYPES or not selected(path):
+            continue
+        ref = converter.reference(guid, "Texture2D")
+        entry = {"id": ref["id"], "name": path.stem, "source": ref, "category": "Textures", "container": [str(path)]}
+        try:
+            if guid not in archive.has_payload:
+                raise Hold(f"Texture GUID {guid} has no image payload in this package")
+            if index_only:
+                entry["status"] = "INDEXED"
+            else:
+                image = converter.images.get(guid) or converter.image_payload(guid)
+                entry.update(status="FILE", staged_file=image["path"],
+                             file_meta={"sha256": image["sha256"], "size": image["size"], "original_image": True})
+        except (ValueError, KeyError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+            entry.update(status="HOLD", reasons=[error_text(exc)])
+        entries.append(entry)
 
     library_path = cache / "materials.json"
     if not index_only:

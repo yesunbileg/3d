@@ -9,12 +9,12 @@ CATEGORIES = (
     "VFX", "Textures", "Audio", "UI", "Fonts",
 )
 CATEGORY_TERMS = {
-    "Characters": {"character", "characters", "npc", "npcs", "humanoid"},
-    "Animals": {"animal", "animals", "creature", "creatures", "wildlife"},
-    "Buildings": {"building", "buildings", "house", "houses", "architecture"},
-    "Environments": {"scene", "scenes", "environment", "environments", "level", "levels"},
-    "Nature": {"nature", "plant", "plants", "vegetation", "tree", "trees"},
-    "VFX": {"vfx", "effect", "effects", "particle", "particles"},
+    "Characters": {"character", "characters", "npc", "npcs", "humanoid", "дүр", "дүрүүд"},
+    "Animals": {"animal", "animals", "creature", "creatures", "wildlife", "амьтан", "амьтад"},
+    "Buildings": {"building", "buildings", "house", "houses", "architecture", "барилга", "байшин"},
+    "Environments": {"scene", "scenes", "environment", "environments", "level", "levels", "орчин"},
+    "Nature": {"nature", "plant", "plants", "vegetation", "tree", "trees", "ургамал", "мод"},
+    "VFX": {"vfx", "effect", "effects", "particle", "particles", "эффект"},
 }
 
 
@@ -23,7 +23,7 @@ class Hold(ValueError):
 
 
 def category(name):
-    words = set(re.findall(r"[a-z]+", name.casefold()))
+    words = set(re.findall(r"[^\W\d_]+", name.casefold()))
     return next((key for key, terms in CATEGORY_TERMS.items() if words & terms), "Objects")
 
 

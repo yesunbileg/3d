@@ -3,7 +3,7 @@ name = "gametoblend"
 version = "0.1.0"
 description = "Local, evidence-checked Unity asset packaging for Blender"
 requires-python = ">=3.11"
-dependencies = ["UnityPy==1.25.4", "PyYAML==6.0.3"]
+dependencies = ["UnityPy==1.25.4", "PyYAML==6.0.3", "Pillow>=10"]
 
 [project.optional-dependencies]
 test = ["pytest==9.0.2"]

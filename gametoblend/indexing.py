@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .analyzer import analyze
 from .common import dump, read
-from .isolation import PROJECT, worker
+from .isolation import PROJECT, check_isolation, worker
 from .pipeline import ADAPTERS, package_source_files
 
 
@@ -15,7 +15,7 @@ ROUTES = (
      "effect_fidelity", "UnityPy", "Resolve effect materials and compare source timing, size, and color."),
     (("mecanim", "animator", "avatar", "clip ", "binding to a converted asset"),
      "animation_binding", "AssetStudioMod", "Compare Unity clip IDs, target bones and sampled playback in Blender."),
-    (("shader", "unmapped textures", "source slots", "surface mode"),
+    (("shader", "unmapped textures", "source slots", "surface mode", "material slot", "texture wrap", "materiallist"),
      "material_mapping", "AssetRipper", "Inspect shader and material properties, then verify the Blender node mapping."),
     (("skin", "bind pose", "blend shape", "bone influence"),
      "deformation", "AssetStudioMod", "Check bone targets, source weights and deformed geometry."),
@@ -42,12 +42,14 @@ def source_index(source, only=None, timeout=120, *, source_files=None, material_
         raise ValueError(f"Source indexing requires readable Unity files. Detected {probe['engine']}.")
     with tempfile.TemporaryDirectory(prefix="gametoblend-index-") as directory:
         stage = Path(directory)
+        extras = (external,) if external else ()
+        check_isolation(stage, source=root, extras=extras)
         dump(stage / "input.json", {"files": probe["files"], "selected_file": probe["selected_file"],
                                    "only": only, "index_only": True, "material_preview": material_preview,
                                    "source_files": str(external) if external else None})
         log = stage / "index.log"
         status = worker([sys.executable, PROJECT / "gametoblend" / "extract_worker.py", stage],
-                        stage, log, source=root, extras=(external,) if external else (), timeout=timeout)
+                        stage, log, source=root, extras=extras, timeout=timeout)
         if status:
             raise RuntimeError(f"Index worker exited {status}. {log.read_text(errors='replace')[-1200:]}")
         result = read(stage / "extraction.json")

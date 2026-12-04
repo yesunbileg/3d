@@ -13,11 +13,11 @@ from pathlib import Path
 from . import __version__
 from .analyzer import analyze
 from .common import CATEGORIES, Hold, artifact, contained_path, data_hash, dump, encode, error_text, file_hash, read, safe_name
-from .isolation import PROJECT, TOOL_DIR, blender_executable, worker
+from .isolation import PROJECT, TOOL_DIR, blender_executable, check_isolation, worker
 from .learning import Experience, METHODS, fingerprint, now
 
 
-ADAPTERS = {"unity": "UnityPy", "unity-package": "Unity package GUID index"}
+ADAPTERS = {"unity": "UnityPy", "unity-package": "Unity package GUID index", "unity-mixed": "UnityPy and Unity package GUID index"}
 HOLD_MESSAGES = {
     "unity-project": "This is Unity source. Provide a compiled asset bundle or Unity data folder.",
     "unity-unreadable": "Unity layout detected, but no supported unencrypted bundle or serialized file was found.",
@@ -99,6 +99,7 @@ def install_outputs(entries, final, staging):
                 entry["file"] = destination.relative_to(final).as_posix()
                 entry["sha256"] = file_hash(destination)
                 entry["preview"] = preview.relative_to(final).as_posix()
+                entry["preview_kind"] = "workbench_geometry_texture"
             except Exception as exc:
                 destination.unlink(missing_ok=True)
                 preview.unlink(missing_ok=True)
@@ -110,19 +111,28 @@ def install_outputs(entries, final, staging):
     return entries
 
 
-def compile_assets(entries, stage, library, category_ids, experience, run_id, tools, rev, recipe, timeout, progress):
+def compile_assets(entries, stage, library, category_ids, experience, run_id, tools, rev, recipe, timeout, progress,
+                   warn_history):
     queued = [entry for entry in entries if entry["status"] == "BUILD"]
     blender = blender_executable()
     if not blender:
         for entry in queued:
             entry.update(hold_entry(entry, "Blender executable is unavailable"))
+            entry.pop("spec", None)
         return []
     attempts = []
     configs = {}
+    interrupted = {}
     for entry in queued:
         uid = entry["id"]
         key = fingerprint(entry["features"], tools, rev)
-        methods = [recipe] if recipe else experience.compatible(key, tools, rev)
+        methods = [recipe] if recipe else [method for method, settings in METHODS.items() if settings["baseline"]]
+        if not recipe and experience is not None:
+            try:
+                methods = experience.compatible(key, tools, rev)
+            except (OSError, sqlite3.Error) as exc:
+                warn_history(exc)
+                experience = None
         configs[uid] = (key, iter(methods))
         entry["attempts"] = []
     for batch_number in itertools.count(1):
@@ -130,7 +140,7 @@ def compile_assets(entries, stage, library, category_ids, experience, run_id, to
         jobs = []
         for entry in queued:
             uid = entry["id"]
-            method = next(configs[uid][1], None)
+            method = interrupted.pop(uid, None) or next(configs[uid][1], None)
             if method:
                 jobs.append({"id": uid, "spec": entry["spec"], "recipe": method,
                              "catalog": category_ids[entry["category"]]})
@@ -154,10 +164,23 @@ def compile_assets(entries, stage, library, category_ids, experience, run_id, to
             results = {record["id"]: record for record in read(artifact(stage, result))}
         except (ValueError, OSError):
             results = {}
+        try:
+            current = read(artifact(stage, Path(result).with_suffix(".active"))) if status else None
+        except (ValueError, OSError):
+            current = None
+        if status and not results and current not in [job["id"] for job in jobs]:
+            detail = log.read_text(errors="replace").strip()[-1200:]
+            raise RuntimeError(f"Blender worker could not start a build (exit {status}). {detail}")
         queued = []
+        after_interruption = False
         for entry, job in zip(active, jobs, strict=True):
             uid = entry["id"]
             method = job["recipe"]
+            if after_interruption and uid not in results:
+                interrupted[uid] = method
+                queued.append(entry)
+                continue
+            after_interruption |= uid == current
             evidence = results.get(uid) or {"error": f"Blender worker returned {status} before producing validation evidence"}
             log_ref = log.relative_to(library).as_posix()
             passed = bool(evidence.get("checks"))
@@ -219,7 +242,7 @@ def recover_fbx(stage, library, root, selected_file, only, timeout, progress):
 def package_source_files(probe, source_files):
     if not source_files:
         return None
-    if probe["engine"] != "unity-package" or len(probe["files"]["unity-package"]) != 1:
+    if len(probe["files"].get("unity-package", [])) != 1:
         raise ValueError("SourceFiles requires a single Unity editor package")
     folder = Path(source_files).expanduser().resolve(strict=True)
     if not folder.is_dir():
@@ -253,7 +276,18 @@ def run(
     input_count = len(probe["files"].get("unity-native", [])) + len(probe["files"].get("unity-package", []))
     progress(f"Detected {engine} · {input_count} Unity input file(s)")
     tools, rev = toolchain(), revision()
-    store = Experience(db)
+    history_warnings = []
+
+    def warn_history(exc):
+        message = f"Experience database {db} is unavailable ({error_text(exc)}). Use --db to select a writable SQLite file."
+        history_warnings.append(message)
+        progress(message)
+
+    try:
+        store = Experience(db)
+    except (OSError, sqlite3.Error) as exc:
+        warn_history(exc)
+        store = None
     with tempfile.TemporaryDirectory(prefix=".building-", dir=game_folder) as pending:
         staging, library = Path(pending) / "stage", Path(pending) / "library"
         staging.mkdir()
@@ -273,12 +307,15 @@ def run(
             index["profile"]["source_files"] = external.name
         attempts = []
         if engine in ADAPTERS:
+            extras = (external,) if external else ()
+            check_isolation(staging, source=root, extras=extras)
             dump(staging / "input.json", {"files": config, "only": only, "selected_file": probe["selected_file"],
                                           "material_preview": material_preview, "source_files": str(external) if external else None})
             progress(f"{ADAPTERS[engine]} dependency mapping")
-            log = library / "logs" / ("unitypy.log" if engine == "unity" else "unitypackage.log")
+            log_name = {"unity": "unitypy.log", "unity-package": "unitypackage.log", "unity-mixed": "unity-mixed.log"}[engine]
+            log = library / "logs" / log_name
             status = worker([sys.executable, PROJECT / "gametoblend" / "extract_worker.py", staging],
-                            staging, log, source=root, extras=(external,) if external else (), timeout=timeout)
+                            staging, log, source=root, extras=extras, timeout=timeout)
             try:
                 extraction = read(artifact(staging, "extraction.json"))
             except (OSError, ValueError):
@@ -293,8 +330,9 @@ def run(
                            for file in config.get("unity-unreadable", []))
             if not entries:
                 entries.append(issue_entry("empty", source.name, "No supported assets matched this input or filter"))
-            attempts = compile_assets(entries, staging, library, category_ids, store, run_id, tools, rev, recipe, timeout, progress)
-            if recovery and engine == "unity":
+            attempts = compile_assets(entries, staging, library, category_ids, store, run_id, tools, rev, recipe, timeout, progress,
+                                      warn_history)
+            if recovery and config.get("unity-native"):
                 index["recovery"] = recover_fbx(staging, library, root, probe["selected_file"], only, timeout, progress)
         else:
             entries = [issue_entry(engine, source.name, HOLD_MESSAGES[engine])]
@@ -302,14 +340,17 @@ def run(
         install_outputs(entries, library, staging)
         index["entries"] = entries
         counts = Counter(entry["status"] for entry in entries)
-        index["summary"] = {status: counts[status] for status in ("READY", "FILE", "HOLD")}
-        if material_preview or engine == "unity-package":
-            index["summary"]["PREVIEW"] = counts["PREVIEW"]
+        index["summary"] = {status: counts[status] for status in ("READY", "FILE", "PREVIEW", "HOLD")}
+        if counts["INDEXED"]:
+            index["summary"]["INDEXED"] = counts["INDEXED"]
+        if history_warnings:
+            index["experience_warnings"] = history_warnings
         dump(library / "asset_index.json", index)
         library.rename(library_final)
-    try:
-        store.record(run_id, index, library_final, attempts)
-    except (OSError, sqlite3.Error) as exc:
-        progress(f"Library saved. Experience write failed: {error_text(exc)}")
+    if store is not None:
+        try:
+            store.record(run_id, index, library_final, attempts)
+        except (OSError, sqlite3.Error) as exc:
+            progress(f"Library saved. Experience write failed: {error_text(exc)}")
     progress(" · ".join(f"{status} {count}" for status, count in index["summary"].items()))
     return library_final, index

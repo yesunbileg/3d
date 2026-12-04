@@ -45,6 +45,19 @@ def property_map(pairs):
     return {str(getattr(key, "name", key)): value for key, value in (pairs or [])}
 
 
+def legacy_clip_pointers(animation):
+    return (pointer for pointer in (animation.m_Animation, *(animation.m_Animations or [])) if pointer)
+
+
+def controller_assets(graph, pointer):
+    controller = graph.resolve(pointer)
+    if controller.type.name == "AnimatorOverrideController":
+        return controller, graph.resolve(graph.get(controller).m_Controller, "AnimatorController")
+    if controller.type.name != "AnimatorController":
+        raise Hold(f"Animator controller has unsupported source class {controller.type.name}")
+    return None, controller
+
+
 def audio_suffix(data):
     if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
         return ".wav"
@@ -219,7 +232,14 @@ class Package:
         decoder.process()
         if not decoder.m_Vertices or not item.m_SubMeshes:
             raise Hold("Unity mesh has no vertices or renderable submeshes")
-        triangles = decoder.get_triangles()
+        # UnityPy rewrites indexCount when decoding triangle strips. Later renderers
+        # can refer to this same parsed Mesh, so keep its serialized ranges intact.
+        index_counts = [submesh.indexCount for submesh in item.m_SubMeshes]
+        try:
+            triangles = decoder.get_triangles()
+        finally:
+            for submesh, count in zip(item.m_SubMeshes, index_counts, strict=True):
+                submesh.indexCount = count
         size = len(decoder.m_Vertices)
         faces, slots = [], []
         for index, (submesh, group) in enumerate(zip(item.m_SubMeshes, triangles, strict=True)):
@@ -227,7 +247,7 @@ class Package:
             for face in group:
                 face = [vertex + base for vertex in face]
                 if len(face) != 3 or len(set(face)) != 3 or min(face) < 0 or max(face) >= size:
-                    raise Hold("Invalid triangle indices in Unity mesh")
+                    raise Hold(f"Invalid triangle indices {face} in Unity Mesh PathID {reader.path_id} submesh {index}")
                 faces.append(face)
                 slots.append(index)
         if not faces:
@@ -271,7 +291,9 @@ class Package:
         ints = property_map(properties.m_Ints)
         colors = {key: values(value, "rgba") for key, value in property_map(properties.m_Colors).items()}
         texenvs = property_map(properties.m_TexEnvs)
-        keywords = material.m_ValidKeywords or material.m_ShaderKeywords or []
+        keywords = material.m_ValidKeywords
+        if keywords is None:
+            keywords = material.m_ShaderKeywords or []
         textures = {
             slot: {
                 "reference": [item.m_Texture.m_FileID, str(item.m_Texture.m_PathID)] if item.m_Texture else None,
@@ -326,12 +348,16 @@ class Package:
             if kind in RENDERERS:
                 self.link(game_object, "renderer", comp)
                 try:
-                    self.renderer(comp, node, components)
+                    self.renderer(comp, node, game_object, components)
                 except Exception as exc:
                     self.issues.append(f"{obj.m_Name} {kind}: {error_text(exc)}")
             elif kind in {"Animation", "Animator"}:
-                self.link(game_object, "animation_component", comp)
-                (self.animators if kind == "Animator" else self.legacy).append((comp, uid))
+                try:
+                    self.require_owner(comp, game_object)
+                    self.link(game_object, "animation_component", comp)
+                    (self.animators if kind == "Animator" else self.legacy).append((comp, uid))
+                except Exception as exc:
+                    self.issues.append(f"{obj.m_Name} {kind}: {error_text(exc)}")
             elif kind in EFFECT_RENDERERS:
                 effect = capture_effect(self, game_object, comp, node, components, runtime_controlled)
                 self.effects.append(effect)
@@ -346,8 +372,19 @@ class Package:
                 raise Hold("Unity child link disagrees with the source parent")
             self.visit(child_reader, uid, node["active"], runtime_controlled)
 
-    def renderer(self, reader, node, components):
+    def require_owner(self, reader, expected):
         obj = self.graph.get(reader)
+        actual = self.graph.resolve(obj.m_GameObject, "GameObject")
+        if actual != expected:
+            found = self.graph.reference(actual)
+            wanted = self.graph.reference(expected)
+            raise Hold(f"{reader.type.name} PathID {reader.path_id} declares GameObject PathID {found['path_id']} "
+                       f"in {found['file']}, but the component list belongs to GameObject PathID {wanted['path_id']} "
+                       f"in {wanted['file']}")
+        return obj
+
+    def renderer(self, reader, node, game_object, components):
+        obj = self.require_owner(reader, game_object)
         batch = getattr(obj, "m_StaticBatchInfo", None)
         if ((batch and batch.subMeshCount) or getattr(obj, "m_SubsetIndices", None)
                 or getattr(obj, "m_AdditionalVertexStreams", None) or getattr(obj, "m_EnlightenVertexStream", None)):
@@ -357,10 +394,11 @@ class Package:
             if len(filters) != 1:
                 raise Hold("MeshRenderer has no unique MeshFilter")
             owner = filters[0]
+            mesh_owner = self.require_owner(owner, game_object)
             self.link(reader, "mesh_filter", owner)
         else:
-            owner = reader
-        source_mesh, mesh_id = self.target(owner, "mesh", self.graph.get(owner).m_Mesh, "Mesh")
+            owner, mesh_owner = reader, obj
+        source_mesh, mesh_id = self.target(owner, "mesh", mesh_owner.m_Mesh, "Mesh")
         self.cache.used_meshes.add(mesh_id)
         mesh = self.mesh(source_mesh)
         materials = []
@@ -447,10 +485,9 @@ class Package:
             try:
                 obj = self.graph.get(comp)
                 clips = {}
-                for pointer in [obj.m_Animation, *obj.m_Animations]:
-                    if pointer:
-                        clip = self.graph.resolve(pointer, "AnimationClip")
-                        clips[self.graph.identity(clip)] = clip
+                for pointer in legacy_clip_pointers(obj):
+                    clip = self.graph.resolve(pointer, "AnimationClip")
+                    clips[self.graph.identity(clip)] = clip
                 for reader in (clips[uid] for uid in sorted(clips)):
                     clip_id = self.link(comp, "legacy_clip", reader)
                     self.used_clips.add(clip_id)
@@ -459,21 +496,20 @@ class Package:
                 self.issues.append(f"Animation: {error_text(exc)}")
 
     def controller_clips(self, component, root_id, animator):
-        reader, _ = self.target(component, "controller", animator.m_Controller)
-        controller = self.graph.get(reader)
+        override_controller, reader = controller_assets(self.graph, animator.m_Controller)
+        self.link(component, "controller", override_controller or reader)
         overrides = {}
-        if reader.type.name == "AnimatorOverrideController":
-            for override in controller.m_Clips:
-                original, original_id = self.target(reader, "m_OriginalClip", override.m_OriginalClip, "AnimationClip")
+        if override_controller is not None:
+            for override in self.graph.get(override_controller).m_Clips or []:
+                _, original_id = self.target(override_controller, "m_OriginalClip", override.m_OriginalClip, "AnimationClip")
                 self.used_clips.add(original_id)
                 if override.m_OverrideClip:
-                    clip, clip_id = self.target(reader, "m_OverrideClip", override.m_OverrideClip, "AnimationClip")
+                    clip, clip_id = self.target(override_controller, "m_OverrideClip", override.m_OverrideClip, "AnimationClip")
                     self.used_clips.add(clip_id)
                     overrides[original_id] = (clip, clip_id)
-            reader, _ = self.target(reader, "base_controller", controller.m_Controller)
-            controller = self.graph.get(reader)
+            self.link(override_controller, "base_controller", reader)
         takes = {}
-        for pointer in getattr(controller, "m_AnimationClips", []) or []:
+        for pointer in self.graph.get(reader).m_AnimationClips or []:
             clip, clip_id = self.target(reader, "controller_clip", pointer, "AnimationClip")
             self.used_clips.add(clip_id)
             effective, effective_id = overrides.get(clip_id, (clip, clip_id))
@@ -728,8 +764,44 @@ class UnityCache:
                 if pointer:
                     # ClassIDs identify renderers without executing or decoding MonoBehaviour scripts.
                     result.append(self.graph.resolve(pointer))
+            if len({id(component) for component in result}) != len(result):
+                raise Hold(f"GameObject PathID {game_object.path_id} lists the same Unity component more than once")
             self.component_cache[key] = result
         return self.component_cache[key]
+
+    def has_selected_dependency(self, components, selection):
+        graph = self.graph
+        kinds = {component.type.name for component in components}
+        for component in components:
+            kind = component.type.name
+            pointers, target = (), ""
+            try:
+                if selection["Mesh"] and (kind == "SkinnedMeshRenderer" or kind == "MeshFilter" and "MeshRenderer" in kinds):
+                    pointers, target = (graph.get(component).m_Mesh,), "Mesh"
+                elif selection["AnimationClip"] and kind == "Animation":
+                    pointers, target = legacy_clip_pointers(graph.get(component)), "AnimationClip"
+                elif selection["AnimationClip"] and kind == "Animator":
+                    controller_pointer = graph.get(component).m_Controller
+                    if not controller_pointer:
+                        continue
+                    override, base = controller_assets(graph, controller_pointer)
+                    pointers = list(graph.get(base).m_AnimationClips or [])
+                    if override is not None:
+                        for clip in graph.get(override).m_Clips or []:
+                            pointers.extend((clip.m_OriginalClip, clip.m_OverrideClip))
+                    target = "AnimationClip"
+            except Exception:
+                # The selected package's main conversion reports malformed relationships.
+                continue
+            for pointer in pointers:
+                if not pointer:
+                    continue
+                try:
+                    if id(graph.resolve(pointer, target)) in selection[target]:
+                        return True
+                except Hold:
+                    continue
+        return False
 
     def texture(self, reader):
         uid = self.graph.identity(reader)
@@ -841,21 +913,36 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
     entries = []
     clip_ids = set()
     traversed = set()
+    term = only.casefold() if only else ""
 
     def selected(entry):
-        return not only or only.casefold() in " ".join([entry["name"], *entry["container"]]).casefold()
+        return not term or term in " ".join([entry["name"], *entry["container"]]).casefold()
+
+    # Find matching object records before selecting roots. Mesh and clip names often
+    # differ from the name of the owning GameObject or Animator.
+    selection = {"Mesh": set(), "AnimationClip": set()}
+    if term:
+        for reader in graph.readers:
+            kind = reader.type.name
+            if kind in selection:
+                try:
+                    if selected(graph.object_record(reader)):
+                        selection[kind].add(id(reader))
+                except Exception:
+                    continue
 
     for reader in readers:
         if reader.type.name not in {"Transform", "RectTransform"}:
             continue
+        matched = not term
+        entry = None
         try:
             trans = graph.get(reader)
             if trans.m_Father:
                 continue
             obj_reader = graph.resolve(trans.m_GameObject, "GameObject")
             entry = graph.object_record(obj_reader)
-            if not selected(entry):
-                continue
+            matched = selected(entry)
             # Complete root discovery includes roots whose first mesh is on a descendant.
             stack = [reader]
             visited = set()
@@ -867,12 +954,16 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 visited.add(id(item))
                 transform = graph.get(item)
                 gm = graph.resolve(transform.m_GameObject, "GameObject")
+                if not matched:
+                    matched = selected(graph.object_record(gm))
                 components = cache.components(gm)
                 useful |= any(comp.type.name in SELECTABLE_RENDERERS for comp in components)
+                if not matched and any(selection.values()):
+                    matched = cache.has_selected_dependency(components, selection)
                 stack.extend(graph.resolve(child) for child in transform.m_Children or [])
-                traversed.add(id(item))
-            if not useful:
+            if not matched or not useful:
                 continue
+            traversed.update(visited)
             package = Package(graph, cache, entry)
             spec = package.extract(reader)
             if package.effects:
@@ -895,8 +986,9 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                                         "material_approximations": material_approximations(spec["materials"]),
                                         "content_sha256": file_hash(path)})
         except Exception as exc:
-            fallback = graph.object_record(reader, f"Transform {reader.path_id}")
-            entries.append(fallback | {"status": "HOLD", "reasons": [error_text(exc)]})
+            if matched:
+                fallback = entry or graph.object_record(reader, f"Transform {reader.path_id}")
+                entries.append(fallback | {"status": "HOLD", "reasons": [error_text(exc)]})
 
     for reader in readers:
         kind = reader.type.name
@@ -916,6 +1008,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entries.append(entry | {"status": "INDEXED"})
             elif kind == "Mesh" and entry["id"] not in cache.used_meshes:
                 entries.append(entry | {"status": "HOLD", "reasons": ["No verified renderer, material slots or pivot for this mesh"]})
+            elif kind == "Mesh" and index_only and term:
+                entries.append(entry | {"status": "INDEXED"})
             elif kind == "GameObject":
                 comps = cache.components(reader)
                 if any(r.type.name in SELECTABLE_RENDERERS for r in comps) and not any(

@@ -93,7 +93,9 @@ def load_images(spec, staging):
             image.alpha_mode = alpha_mode
             if settings["color_space"] == 0:
                 image.colorspace_settings.name = "Non-Color"
-            elif settings["color_space"] not in {1, None}:
+            elif settings["color_space"] == 1:
+                image.colorspace_settings.name = "sRGB"
+            elif settings["color_space"] is not None:
                 raise Hold(f"Unsupported Unity texture color space {settings['color_space']}")
             by_data[key] = image
         images[uid] = by_data[key]
@@ -579,7 +581,7 @@ def actions_for_nodes(spec, nodes, renders):
             strip.action_frame_end = max(1.001, duration * FPS + 1)
             strip.frame_start = 1.
             strip.frame_end = strip.action_frame_end
-            strip.extrapolation = "NOTHING"
+            strip.extrapolation = "HOLD_FORWARD" if clip["wrap"] == 8 else "NOTHING"
             if clip["wrap"] == 2 and duration > 0:
                 strip.repeat = 2.
             bpy.context.scene.frame_end = max(bpy.context.scene.frame_end, math.ceil(strip.frame_end))
@@ -603,7 +605,11 @@ def preview_bounds(meshes):
 
 def thumbnail(collection, meshes, filename):
     scene = bpy.context.scene
-    previous_engine = scene.render.engine
+    render_fields = ("engine", "filepath", "resolution_percentage", "resolution_x", "resolution_y")
+    previous_render = {field: getattr(scene.render, field) for field in render_fields}
+    previous_camera = scene.camera
+    shading = scene.display.shading
+    previous_shading = {field: getattr(shading, field) for field in ("color_type", "light", "show_shadows", "show_cavity")}
     meshes = preview_objects(meshes)
     center, radius = preview_bounds(meshes)
     state = [obj.hide_render for obj in meshes]
@@ -621,7 +627,6 @@ def thumbnail(collection, meshes, filename):
     camera_data.clip_end = max(10, radius * 5)
     scene.camera = camera
     scene.render.engine = "BLENDER_WORKBENCH"
-    shading = scene.display.shading
     shading.color_type = "TEXTURE"
     shading.light = "STUDIO"
     shading.show_shadows = False
@@ -636,12 +641,13 @@ def thumbnail(collection, meshes, filename):
         if min(collection.preview.image_size) < 1:
             raise Hold("Blender could not attach the asset thumbnail")
     finally:
+        scene.camera = previous_camera
+        for field, value in previous_render.items():
+            setattr(scene.render, field, value)
+        for field, value in previous_shading.items():
+            setattr(shading, field, value)
         bpy.data.objects.remove(camera, do_unlink=True)
         bpy.data.cameras.remove(camera_data)
-        scene.render.engine = previous_engine
-        scene.render.resolution_x = 1920
-        scene.render.resolution_y = 1080
-        scene.render.filepath = "//"
         for obj, hidden in zip(meshes, state, strict=True):
             obj.hide_render = hidden
     for screen in bpy.data.screens:
@@ -669,6 +675,8 @@ def fbx_signature(lib):
             item.update(vertices=[list(v.co) for v in mesh.vertices],
                         polygons=[(list(p.vertices), p.material_index) for p in mesh.polygons],
                         uvs={layer.name: [list(uv.vector) for uv in layer.uv] for layer in mesh.uv_layers},
+                        uv_active=mesh.uv_layers.active.name if mesh.uv_layers.active else None,
+                        uv_render=[layer.name for layer in mesh.uv_layers if layer.active_render],
                         groups=[group.name for group in obj.vertex_groups],
                         weights=[[(g.group, g.weight) for g in v.groups] for v in mesh.vertices],
                         armatures=[mod.object.name for mod in obj.modifiers if mod.type == "ARMATURE" and mod.object])
@@ -694,6 +702,17 @@ def fbx_signature(lib):
     return data_hash({"objects": objects, "actions": actions})
 
 
+def material_list_options(label, library):
+    exact = library.get(label, [])
+    name, _, hint = label.rpartition(" (")
+    if not name or not hint.endswith(")"):
+        return exact
+    hint = hint[:-1]
+    annotated = [item for item in library.get(name, [])
+                 if hint == "Uses custom shader" or any(image["name"] == hint for image in item.get("images", {}).values())]
+    return [*exact, *annotated]
+
+
 def import_package_fbx(spec, stage, lib):
     model = artifact(stage, spec["fbx"])
     check(file_hash(model) == spec["asset"]["source"]["sha256"], "Staged FBX differs from source")
@@ -714,6 +733,9 @@ def import_package_fbx(spec, stage, lib):
     }
     library = read(artifact(stage, spec["materials"]))
     declared = spec["asset"].get("material_list", {}).get("slots", {})
+    for name in declared:
+        matches = [obj for obj in meshes if name in (obj.name, obj.data.name)]
+        check(len(matches) == 1, f"MaterialList mesh {name!r} matches {len(matches)} FBX polygon meshes")
     spec.update(materials={}, images={}, dependencies={}, edges=[], material_bindings={})
     for obj in meshes:
         explicit = [declared[name] for name in dict.fromkeys((obj.name, obj.data.name)) if name in declared]
@@ -725,7 +747,7 @@ def import_package_fbx(spec, stage, lib):
               f"FBX has an invalid face material index on {obj.name!r}")
         ids = []
         for index, name in enumerate(names):
-            options = library.get(name, [])
+            options = material_list_options(name, library) if explicit else library.get(name, [])
             check(len(options) == 1, f"Missing or ambiguous package material {name!r} on {obj.name!r} slot {index}")
             material = options[0]
             check("error" not in material, f"Cannot map package material {name!r}: {material.get('error', '')}")
@@ -879,6 +901,7 @@ def build(spec, staging, destination, catalog, strategy):
     lib.asset_data.description = f"Unity • {entry['source']['version']} • {entry['source']['file']}"
     lib.asset_data.tags.new("Unity")
     lib.asset_data.tags.new(entry["category"])
+    lib.asset_data.tags.new("Geometry and texture thumbnail")
     if spec.get("fbx"):
         meshes, images = import_package_fbx(spec, staging, lib)
         lib.asset_data.tags.new("FBX preview")
@@ -916,7 +939,7 @@ def build(spec, staging, destination, catalog, strategy):
             r = by_id[obj["unity_id"]]
             # Static non-deforming renderers need no evaluated geometry while hidden.
             # Leave animation-driven switches and skin/morph evaluation alone.
-            if not (r["skin"] or r.get("line") or obj.data.shape_keys or obj.get("unity_activation_switch")):
+            if not (r["skin"] or obj.data.shape_keys or obj.get("unity_activation_switch")):
                 obj.hide_viewport = not r["enabled"]
                 obj["unity_static_viewport_visibility"] = True
         bpy.context.view_layer.update()
@@ -950,7 +973,8 @@ def verify_texture(nodes, label, binding, images, uv_map):
           f"Missing source {label.lower()} texture in packed material")
     check(hashlib.sha256(image.packed_file.data).hexdigest() == original["sha256"]
           and list(image.size) == original["size"], f"Packed {label.lower()} texture differs from source")
-    check((image.colorspace_settings.name == "Non-Color") == (original["color_space"] == 0)
+    colorspace = {0: "Non-Color", 1: "sRGB"}.get(original["color_space"])
+    check((colorspace is None or image.colorspace_settings.name == colorspace)
           and image.alpha_mode == original.get("alpha_mode", "STRAIGHT")
           and tex.extension == ("REPEAT" if original["wrap"] == 0 else "EXTEND")
           and tex.interpolation == ("Closest" if original["filter"] == 0 else "Linear"),
@@ -1228,6 +1252,8 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                   f"{label}: Action settings changed on {owner.name}")
             looping = clip["wrap"] == 2 and duration > 0
             check(strip.repeat == (2. if looping else 1.), f"{label}: NLA repeat count changed")
+            extrapolation = "HOLD_FORWARD" if clip["wrap"] == 8 else "NOTHING"
+            check(strip.extrapolation == extrapolation, f"{label}: NLA wrap extrapolation changed on {owner.name}")
             slot = getattr(strip, "action_slot", None)
             curves = dict(action_channels(action)).get(slot.handle if slot else None)
             check(curves is not None, f"{label}: Action slot is not bound to {owner.name}")
@@ -1326,6 +1352,8 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                     sample_times.update((a + b) / 2 for a, b in zip(times, times[1:]))
             for seconds in sorted(sample_times):
                 verify_sample(seconds, seconds)
+            if clip["wrap"] == 8:
+                verify_sample(duration + 1, duration)
             if looping:
                 for strip in strips:
                     strip.repeat = 2.
@@ -1395,7 +1423,7 @@ def validate(spec, destination, catalog):
         for renderer in node["renderers"]:
             obj = renders[renderer["id"]]
             mesh = spec["meshes"][renderer["mesh"]]
-            if not (renderer["skin"] or renderer.get("line") or mesh["blend_shapes"] or obj.get("unity_activation_switch")):
+            if not (renderer["skin"] or mesh["blend_shapes"] or obj.get("unity_activation_switch")):
                 check(obj.get("unity_static_viewport_visibility") and obj.hide_viewport == (not renderer["enabled"])
                       and obj.visible_get() == renderer["enabled"],
                       "Static renderer viewport visibility differs from Unity")
@@ -1490,6 +1518,8 @@ def validate(spec, destination, catalog):
         checks.append("streamed_polynomial_endpoints")
     if any(clip["wrap"] == 2 and action_duration(clip) > 0 for clip in spec["actions"]):
         checks.append("action_loop")
+    if any(clip["wrap"] == 8 for clip in spec["actions"]):
+        checks.append("action_clamp_forever")
     if morph_meshes:
         checks.append("blend_shape_deltas")
     if any("renderer" in binding for clip in spec["actions"] for binding in clip["curves"]):
@@ -1503,9 +1533,14 @@ def validate(spec, destination, catalog):
 def main(argv):
     stage = Path(argv[0])
     jobs = read(stage / argv[1])
+    outcome = stage / argv[2]
+    checkpoint = outcome.with_suffix(".active")
+    partial = outcome.with_suffix(".pending")
     results = []
     for job in jobs:
         uid = job["id"]
+        dump(partial, uid)
+        partial.replace(checkpoint)
         try:
             spec = read(artifact(stage, job["spec"]))
             path = stage / "candidates" / (uid + ".blend")
@@ -1522,7 +1557,8 @@ def main(argv):
         except Exception as exc:
             print(f"Asset {uid}: {error_text(exc)}", flush=True)
             results.append({"id": uid, "error": error_text(exc)})
-        dump(stage / argv[2], results)
+        dump(partial, results)
+        partial.replace(outcome)
 
 
 if __name__ == "__main__":

@@ -150,14 +150,20 @@ def expect(actual, expected, label, path_id=19, clip="Blink and Lift"):
     )
 
 expect([shapes[smile], shapes[other]], [25, 10], "source renderer weight at rest")
-take, = (action for action in bpy.data.actions if action.get("unity_name") == "Blink and Lift")
-assert len(take.slots) == 3
 playing = []
 for owner in (root, slider, shapes):
-    strip, = (strip for track in owner.animation_data.nla_tracks for strip in track.strips if strip.action == take)
+    strip, = (strip for track in owner.animation_data.nla_tracks for strip in track.strips
+              if strip.action.get("unity_name") == "Blink and Lift")
     assert strip.repeat == 2
     strip.mute = False
     playing.append(strip)
+actions = {strip.action for strip in playing}
+if hasattr(bpy.types.Action, "slots"):
+    take, = actions
+    assert len(take.slots) == 3
+    assert {strip.action_slot for strip in playing} == set(take.slots)
+else:
+    assert len(actions) == 3
 
 for frame, pos, rotation, weight in (
     (1, (0, 0, .85), (1, 0, 0, 0), 0),
@@ -184,8 +190,8 @@ for strip in playing:
 convert_axes = Matrix(((1, 0, 0), (0, 0, 1), (0, 1, 0)))
 for path_id, name, source_order, blender_order in [(20, "Euler Joint Sweep", "ZXY", "YXZ"),
                                                    (22, "XYZ Joint Sweep", "XYZ", "XZY")]:
-    euler, = (action for action in bpy.data.actions if action.get("unity_name") == name)
-    strip, = (strip for track in slider.animation_data.nla_tracks for strip in track.strips if strip.action == euler)
+    strip, = (strip for track in slider.animation_data.nla_tracks for strip in track.strips
+              if strip.action.get("unity_name") == name)
     strip.mute = False
     for frame, angles in [(1, (0, 0, 0)), (16, (20, 30, 40)), (31, (35, -25, 50))]:
         scene.frame_set(frame)
@@ -235,9 +241,12 @@ import bpy
 from math import isclose
 
 obj = next(obj for obj in bpy.context.scene.objects if obj.get("unity_name") == "Slider")
-take = next(action for action in bpy.data.actions if action.get("unity_name") == "Blink and Lift")
-strip = next(strip for track in obj.animation_data.nla_tracks for strip in track.strips if strip.action == take)
-curve = take.layers[0].strips[0].channelbag(strip.action_slot).fcurves.find("location", index=0)
+strip, = (strip for track in obj.animation_data.nla_tracks for strip in track.strips
+          if strip.action.get("unity_name") == "Blink and Lift")
+action = strip.action
+curves = (action.layers[0].strips[0].channelbag(strip.action_slot).fcurves
+          if hasattr(action, "slots") else action.fcurves)
+curve = curves.find("location", index=0)
 strip.mute = False
 scene = bpy.context.scene
 for frame, wanted in ((1, 0), (8.5, 1), (15.999, 2), (16, 2.015625), (46, 2.015625), (61, 1.375)):
@@ -272,8 +281,8 @@ assert not any(o.type == "ARMATURE" for o in scene.objects)
 assert not mesh.modifiers
 keys = mesh.data.shape_keys
 base = mesh.data.vertices[30].co.copy()
-take, = [a for a in bpy.data.actions if a.get("unity_name") == "Blink and Lift"]
-strip, = [s for t in keys.animation_data.nla_tracks for s in t.strips if s.action == take]
+strip, = (strip for track in keys.animation_data.nla_tracks for strip in track.strips
+          if strip.action.get("unity_name") == "Blink and Lift")
 strip.mute = False
 strip.repeat = 1
 for frame, weight, delta in [(1,0,(0,0,0)), (16,50,(.25,-.1,.05)), (31,100,(.3,-.2,.4))]:

@@ -51,8 +51,9 @@ def classify(path):
 
 def analyze(path):
     path = Path(path).resolve(strict=True)
-    root = path if path.is_dir() else path.parent
-    if path.is_dir():
+    directory_input = path.is_dir()
+    root = path if directory_input else path.parent
+    if directory_input:
         candidates = (
             Path(directory) / name
             for directory, dirs, files in os.walk(path)
@@ -72,11 +73,15 @@ def analyze(path):
         if candidate.is_symlink() or not candidate.is_file():
             continue
         kind = classify(candidate)
+        if not directory_input and candidate != path and kind not in {"unity-native", "unity-resource", "unity-unreadable"}:
+            continue
         if kind:
             found.setdefault(kind, []).append(candidate.relative_to(root).as_posix())
 
     engine = "unknown"
-    if found.get("unity-native"):
+    if found.get("unity-native") and found.get("unity-package"):
+        engine = "unity-mixed"
+    elif found.get("unity-native"):
         engine = "unity"
     elif found.get("unity-package"):
         engine = "unity-package"

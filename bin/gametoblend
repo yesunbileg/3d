@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ ! -x "$root/.venv/bin/python" ]]; then
+    printf 'GameToBlend setup is required. Run %s/bin/setup first.\n' "$root" >&2
+    exit 1
+fi
 export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
 exec "$root/.venv/bin/python" -m gametoblend "$@"
