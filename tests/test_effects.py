@@ -104,7 +104,8 @@ def test_unity_effect_source_evidence(tmp_path):
     assert "Unity PathID 999" in effect["materials"][1]["error"]
     assert effect["materials"][2]["empty"] is True
     assert "error" not in effect["materials"][2]
-    assert any("simulation" in reason for reason in effect["reasons"])
+    assert any("Unity simulation" in reason and "seed" in reason and "birth times" in reason
+               and "position, remaining lifetime, size and color" in reason for reason in effect["reasons"])
 
     trail = entries["Fixture Trail Effect"]
     assert trail["status"] == "HOLD"
@@ -115,7 +116,8 @@ def test_unity_effect_source_evidence(tmp_path):
     assert effect["source_properties"]["emitting"] is True
     assert effect["source_properties"]["width_multiplier"] == 0.5
     assert effect["source_properties"]["color_gradient"]["color_keys"][0]["rgb"] == [0.25, 0.5, 0.75]
-    assert any("motion history" in reason for reason in effect["reasons"])
+    assert any("Unity motion history" in reason and "timestamped emitter poses" in reason
+               and "point birth times" in reason and "width and color" in reason for reason in effect["reasons"])
 
     world = entries["Fixture World Line Effect"]
     assert world["status"] == "HOLD"

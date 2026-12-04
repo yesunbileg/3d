@@ -269,14 +269,16 @@ def capture_effect(package, game_object, reader, node, components, runtime_contr
             package.link(reader, "particle_system", source)
             properties.update(particle_properties(source, package))
             modules = ", ".join(properties["enabled_modules"])
-            raise Hold(f"ParticleSystemRenderer requires Unity simulation for emission, lifetime and renderer modes "
-                       f"(enabled source modules: {modules or 'none'})")
+            raise Hold(f"ParticleSystemRenderer requires Unity simulation for ParticleSystem PathID {source.path_id}: "
+                       "runtime seed, emitter poses, particle birth times, and sampled position, remaining lifetime, "
+                       f"size and color per particle (enabled source modules: {modules or 'none'})")
         properties = line_parameters(raw)
         effect["source_properties"] = properties
         if kind == "TrailRenderer":
             properties.update(lifetime=raw.get("m_Time"), emitting=raw.get("m_Emitting"),
                               min_vertex_distance=raw.get("m_MinVertexDistance"), autodestruct=raw.get("m_Autodestruct"))
-            raise Hold("TrailRenderer requires Unity motion history to verify emission, aging and geometry")
+            raise Hold("TrailRenderer requires Unity motion history: timestamped emitter poses and emitting state, "
+                       "point birth times and positions, and baked width and color for those points as they age")
         properties.update(world_space=raw.get("m_UseWorldSpace"), loop=raw.get("m_Loop"),
                           positions=[vector(position, "xyz") for position in raw.get("m_Positions", [])])
         line_mesh(package, reader, node, effect, runtime_controlled)
