@@ -32,7 +32,9 @@ def lod_fixture(tmp_path):
     }
     for base, name in cases.items():
         extra = [base + 90] if base == 700 else []
-        objects[base] = ("GameObject", game_object(name, base + 1, base + 2, *extra))
+        group_owner = base + 10 if base == 100 else base
+        root_components = [base + 2] if group_owner == base else []
+        objects[base] = ("GameObject", game_object(name, base + 1, *root_components, *extra))
         root = transform(base, (3, 5, 7), children=[base + 11, base + 21, base + 31])
         root["m_LocalRotation"] = vec(0, sqrt(.5), 0, sqrt(.5))
         root["m_LocalScale"] = vec(2, 1, 1)
@@ -43,7 +45,8 @@ def lod_fixture(tmp_path):
             (30, "Disabled High", (0, 8, 0), [41, 42], False),
         ):
             owner, node, mesh, renderer = [base + offset + i for i in range(4)]
-            objects[owner] = ("GameObject", game_object(label, node, mesh, renderer))
+            lod_component = [base + 2] if owner == group_owner else []
+            objects[owner] = ("GameObject", game_object(label, node, mesh, renderer, *lod_component))
             objects[node] = ("Transform", transform(owner, position, parent=base + 1))
             objects[mesh] = ("MeshFilter", {"m_GameObject": ptr(owner), "m_Mesh": ptr(30)})
             objects[renderer] = ("MeshRenderer", {
@@ -53,7 +56,7 @@ def lod_fixture(tmp_path):
             })
         second = {300: 9999, 500: 113}.get(base, base + 23)
         objects[base + 2] = ("LODGroup", {
-            "m_GameObject": ptr(100 if base == 400 else base), "m_Enabled": base != 200,
+            "m_GameObject": ptr(100 if base == 400 else group_owner), "m_Enabled": base != 200,
             "m_LocalReferencePoint": vec(.25, .5, .75), "m_Size": 2.,
             "m_FadeMode": 1, "m_AnimateCrossFading": True,
             "m_LODs": [
@@ -81,7 +84,7 @@ def test_compiled_lod_source_provenance_and_hold(tmp_path):
     )
     group, = verified["lod_groups"]
     assert group["source"]["path_id"] == "102"
-    assert group["owner"]["path_id"] == "100"
+    assert group["owner"]["path_id"] == "110"
     assert group["local_reference_point"] == [.25, .5, .75]
     assert group["size"] == 2
     assert group["enabled"] and group["fade_mode"] == 1 and group["animate_cross_fading"]
@@ -144,7 +147,7 @@ deps = graph["dependencies"]
 assert group["enabled"] == (name == "Verified LOD")
 base = 100 if group["enabled"] else 200
 assert group["source"]["path_id"] == str(base + 2)
-assert deps[group["transform"]]["path_id"] == str(base + 1)
+assert deps[group["transform"]]["path_id"] == str(base + (11 if group["enabled"] else 1))
 assert [
     [deps[uid]["path_id"] if uid else None for uid in level["renderer_ids"]]
     for level in group["levels"]

@@ -199,7 +199,7 @@ class Package:
         self.actions = []
         self.effects = []
         self.lod_components = []
-        self.lod_renderers = {}
+        self.lod_renderers = set()
         self.animators = []
         self.legacy = []
         self.issues = []
@@ -393,7 +393,7 @@ class Package:
 
     def renderer(self, reader, node, game_object, components, renderer_id):
         obj = self.require_owner(reader, game_object)
-        self.lod_renderers[renderer_id] = node["id"]
+        self.lod_renderers.add(renderer_id)
         batch = getattr(obj, "m_StaticBatchInfo", None)
         if ((batch and batch.subMeshCount) or getattr(obj, "m_SubsetIndices", None)
                 or getattr(obj, "m_AdditionalVertexStreams", None) or getattr(obj, "m_EnlightenVertexStream", None)):
@@ -506,15 +506,11 @@ class Package:
                 except Hold as exc:
                     raise Hold(f"LOD {index} renderer slot {slot} FileID {pointer.m_FileID} "
                                f"PathID {pointer.m_PathID}: {exc}") from exc
-                target_id = self.graph.identity(target)
-                current = self.lod_renderers.get(target_id)
-                while current is not None and current != node_id:
-                    current = self.nodes[current]["parent"]
-                if current is None:
+                # A source LOD pointer can cross Transform branches within the exported root.
+                if self.graph.identity(target) not in self.lod_renderers:
                     target_ref = self.graph.reference(target)
                     raise Hold(f"LOD {index} renderer slot {slot} points to {target_ref['file']} "
-                               f"{target.type.name} PathID {target.path_id} outside the verified mesh renderers "
-                               "of the LODGroup hierarchy")
+                               f"{target.type.name} PathID {target.path_id} outside the verified mesh renderers of this asset")
                 ids.append(self.link(reader, f"lod[{index}].renderer[{slot}]", target))
             levels.append({"screen_relative_height": height, "fade_transition_width": width,
                            "fade_mode": level.fadeMode, "renderer_ids": ids, "renderer_pointers": pointers})
