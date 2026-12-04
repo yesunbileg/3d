@@ -90,9 +90,10 @@ for name in ("Display", "Panel"):
     owner = nodes[name]
     strip, = [s for t in owner.animation_data.nla_tracks for s in t.strips
               if s.action.get("unity_name") == "Toggle Display"]
-    assert strip.repeat == 2
+    assert strip.use_animated_time and strip.use_animated_time_cyclic
     strip.mute = False
-for frame, shown in [(1, False), (10, True), (18, False), (25, True), (40, True), (1, False)]:
+for frame, shown in [(1, False), (10, True), (18, False), (25, True), (40, True),
+                     (61, False), (70, True), (78, False), (1, False)]:
     bpy.context.scene.frame_set(frame)
     deps = bpy.context.evaluated_depsgraph_get()
     actual = panel.evaluated_get(deps)

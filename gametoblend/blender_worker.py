@@ -17,6 +17,7 @@ UNITY_TO_BLEND = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1))
 AXES = (0, 2, 1)
 FPS = 30
 TOL = 2e-5
+MAX_FRAME = bpy.types.Scene.bl_rna.properties["frame_end"].hard_max
 
 
 def axes(vector):
@@ -397,7 +398,7 @@ def shape_coordinates(obj, depsgraph):
     return coordinates
 
 
-def animation_points(curve, keys, *, loop=False):
+def animation_points(curve, keys, *, frame_start=1., loop=False):
     if loop and len(keys) > 1:
         curve.modifiers.new("CYCLES")
     curve.keyframe_points.add(len(keys))
@@ -408,7 +409,7 @@ def animation_points(curve, keys, *, loop=False):
         previous = keys[i - 1][0] if i else time - 1 / FPS
         following = keys[i + 1][0] if i + 1 < len(keys) else time + 1 / FPS
         left, right = (time - previous) / 3, (following - time) / 3
-        frame = time * FPS + 1
+        frame = time * FPS + frame_start
         if jump:
             # Keep an editable continuous FCurve. Apply the serialized change of value at the key.
             offset += jump
@@ -549,6 +550,8 @@ def actions_for_nodes(spec, nodes, renders):
     rest_actions(clips)
     for clip, targets in clips:
         duration = action_duration(clip)
+        looping = clip["wrap"] == 2 and duration > 0
+        action_start = 0. if looping else 1.
         shared = new_action(clip, clip["name"]) if clip.get("encoding") == "packed" and bpy.types.Action.bl_rna.properties.get("slots") is not None else None
         for owner, bindings in targets.items():
             name = clip["name"] if len(targets) == 1 else f"{clip['name']} / {owner.name}"
@@ -562,12 +565,12 @@ def actions_for_nodes(spec, nodes, renders):
                 mode = binding["rotation_order"] if binding["path"] == "rotation_euler" else "QUATERNION"
                 value = bpy.types.Object.bl_rna.properties["rotation_mode"].enum_items[mode].value
                 curve = channels.new("rotation_mode")
-                animation_points(curve, [[0., value, 0., 0., "CONSTANT", 0.]])
+                animation_points(curve, [[0., value, 0., 0., "CONSTANT", 0.]], frame_start=action_start)
                 curve.update_autoflags(owner)
             for binding in bindings:
                 for path, axis, keys in action_scalar_curves(binding):
                     curve = channels.new(path, index=axis)
-                    animation_points(curve, keys, loop=clip["wrap"] == 2)
+                    animation_points(curve, keys, frame_start=action_start, loop=looping)
             animation = owner.animation_data_create()
             track = animation.nla_tracks.new()
             track.name = named(clip["name"], clip["id"])
@@ -577,14 +580,27 @@ def actions_for_nodes(spec, nodes, renders):
             if action_slot is not None:
                 strip.action_slot = action_slot
             strip.use_sync_length = False
-            strip.action_frame_start = 1.
-            strip.action_frame_end = max(1.001, duration * FPS + 1)
+            strip.action_frame_start = action_start
+            strip.action_frame_end = action_start + max(0.001, duration * FPS)
             strip.frame_start = 1.
-            strip.frame_end = strip.action_frame_end
+            preview_end = 1. + strip.action_frame_end - strip.action_frame_start
+            strip.frame_end = preview_end
             strip.extrapolation = "HOLD_FORWARD" if clip["wrap"] == 8 else "NOTHING"
-            if clip["wrap"] == 2 and duration > 0:
-                strip.repeat = 2.
-            bpy.context.scene.frame_end = max(bpy.context.scene.frame_end, math.ceil(strip.frame_end))
+            if looping:
+                # Blender's cyclic strip time wraps into a range starting at zero.
+                # Keep the scene start at frame 1 and advance the Action from frame 0.
+                strip.frame_end = MAX_FRAME
+                strip.use_animated_time = True
+                strip.use_animated_time_cyclic = True
+                for frame, time in ((1., 0.), (preview_end, strip.action_frame_end)):
+                    strip.strip_time = time
+                    strip.keyframe_insert(data_path="strip_time", frame=frame)
+                time_curve = strip.fcurves.find("strip_time")
+                for key in time_curve.keyframe_points:
+                    key.interpolation = "LINEAR"
+                time_curve.extrapolation = "LINEAR"
+                preview_end += strip.action_frame_end
+            bpy.context.scene.frame_end = max(bpy.context.scene.frame_end, math.ceil(preview_end))
 
 
 def preview_objects(meshes):
@@ -1240,6 +1256,8 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
     matched = set()
     for clip in expected:
         duration = action_duration(clip)
+        looping = clip["wrap"] == 2 and duration > 0
+        action_start = 0. if looping else 1.
         label = action_evidence(clip, dependencies)
         strips = []
         for owner, bindings in action_targets(clip, nodes, renders).items():
@@ -1250,8 +1268,15 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
             action = strip.action
             check(action.use_fake_user and action["unity_wrap_mode"] == clip["wrap"] and strip.mute and not track.mute,
                   f"{label}: Action settings changed on {owner.name}")
-            looping = clip["wrap"] == 2 and duration > 0
-            check(strip.repeat == (2. if looping else 1.), f"{label}: NLA repeat count changed")
+            check(strip.repeat == 1. and strip.use_animated_time == looping
+                  and strip.use_animated_time_cyclic == looping and strip.action_frame_start == action_start,
+                  f"{label}: NLA frame mapping changed")
+            if looping:
+                time_curve = strip.fcurves.find("strip_time")
+                check(strip.frame_end == MAX_FRAME and time_curve and time_curve.extrapolation == "LINEAR"
+                      and len(time_curve.keyframe_points) == 2
+                      and all(key.interpolation == "LINEAR" for key in time_curve.keyframe_points),
+                      f"{label}: cyclic NLA strip time was not preserved")
             extrapolation = "HOLD_FORWARD" if clip["wrap"] == 8 else "NOTHING"
             check(strip.extrapolation == extrapolation, f"{label}: NLA wrap extrapolation changed on {owner.name}")
             slot = getattr(strip, "action_slot", None)
@@ -1266,14 +1291,14 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                     check(any(m.type == "CYCLES" for m in curve.modifiers) == (looping and len(keys) > 1),
                           f"{label}: {path}[{axis}] cycle changed")
                     for key, (time, value, _, _, interpolation, _) in zip(curve.keyframe_points, keys, strict=True):
-                        frame = time * FPS + 1
+                        frame = time * FPS + action_start
                         actual = curve.evaluate(frame)
                         check(close_flat((key.co[0], actual), (frame, value)) and key.interpolation == interpolation,
                               f"{label} frame {frame:g}: {path}[{axis}] expected {value:g}, got {actual:g}")
                     for left, right in zip(keys, keys[1:]):
                         for fraction in (0.25, 0.5, 0.75):
                             seconds = left[0] + fraction * (right[0] - left[0])
-                            frame = seconds * FPS + 1
+                            frame = seconds * FPS + action_start
                             actual = curve.evaluate(frame)
                             wanted = channel_sample(keys, seconds)
                             check(close_flat((actual,), (wanted,), tol=0.00015),
@@ -1342,7 +1367,9 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                 strip.mute = False
             if looping:
                 for strip in strips:
-                    strip.repeat = 1.
+                    # Run the inclusive source endpoint once before testing periodic playback.
+                    strip.use_animated_time = False
+                    strip.frame_end = 1. + strip.action_frame_end
             sample_times = {0., duration / 2, duration}
             for binding in clip["curves"]:
                 if binding["path"] == "activation":
@@ -1356,8 +1383,10 @@ def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
                 verify_sample(duration + 1, duration)
             if looping:
                 for strip in strips:
-                    strip.repeat = 2.
+                    strip.frame_end = MAX_FRAME
+                    strip.use_animated_time = True
                 verify_sample(duration * 1.25, duration * .25)
+                verify_sample(duration * 2.5, duration * .5)
         finally:
             for strip in strips:
                 strip.mute = True

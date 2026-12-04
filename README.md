@@ -39,6 +39,8 @@ Asset Browser-ийн thumbnail нь Workbench-ийн geometry болон texture
 
 Дэмжигдсэн Action-ийг тоглуулахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй strip-үүдийг unmute хийнэ. Нэг clip хэд хэдэн Transform болон shape key удирдаж байвал ижил нэртэй strip-үүдийг хамтад нь unmute хийнэ. Asset эх pose, нүүрний эх жинтэйгээ нээгдэнэ. Legacy `ClampForever` strip сүүлийн pose-оо үргэлжлүүлэн барина.
 
+Давталттай strip scene-ийн 1-р frame-ээс эхэлж, Blender-ийн frame-ийн дээд хязгаар хүртэл clip-ийн үеээр давтана. Тухайн Action-ийг шууд засахад эхний key нь 0-р frame дээр байна. Scene-ийн playback хүрээг сунгаад гурав дахь болон дараагийн мөчлөгийг үзэж болно.
+
 ## Эхний хувилбарын хамрах хүрээ
 
 - Unity-ийн стандарт compiled bundle болон serialized asset файл. Нэг файл сонгоход зэргэлдээ Unity файл, resource-оос хамаарлыг хайна.

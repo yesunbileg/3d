@@ -154,7 +154,7 @@ playing = []
 for owner in (root, slider, shapes):
     strip, = (strip for track in owner.animation_data.nla_tracks for strip in track.strips
               if strip.action.get("unity_name") == "Blink and Lift")
-    assert strip.repeat == 2
+    assert strip.use_animated_time and strip.use_animated_time_cyclic
     strip.mute = False
     playing.append(strip)
 actions = {strip.action for strip in playing}
@@ -168,8 +168,11 @@ else:
 for frame, pos, rotation, weight in (
     (1, (0, 0, .85), (1, 0, 0, 0), 0),
     (16, (.2, -.125, 1), (sqrt(.5), 0, 0, -sqrt(.5)), 50),
-    (61, (.4, -.25, 1.15), (0, 0, 0, -1), 100),
+    (60.5, (.3933333333, -.2458333333, 1.145), (sqrt(.5)/30, 0, 0, -(29+sqrt(.5))/30), 98.3333333333),
+    (61, (0, 0, .85), (1, 0, 0, 0), 0),
     (38.5, (.1, -.0625, .925), ((1 + sqrt(.5)) / 2, 0, 0, -sqrt(.5) / 2), 25),
+    (76, (.2, -.125, 1), (sqrt(.5), 0, 0, -sqrt(.5)), 50),
+    (106, (.2, -.125, 1), (sqrt(.5), 0, 0, -sqrt(.5)), 50),
 ):
     scene.frame_set(int(frame), subframe=frame - int(frame))
     deps = bpy.context.evaluated_depsgraph_get()
@@ -249,9 +252,11 @@ curves = (action.layers[0].strips[0].channelbag(strip.action_slot).fcurves
 curve = curves.find("location", index=0)
 strip.mute = False
 scene = bpy.context.scene
-for frame, wanted in ((1, 0), (8.5, 1), (15.999, 2), (16, 2.015625), (46, 2.015625), (61, 1.375)):
-    actual = curve.evaluate(frame)
+keys = ((1, 0), (8.5, 1), (15.999, 2), (16, 2.015625), (46, 2.015625))
+for frame, wanted in (*keys, (61, 1.375)):
+    actual = curve.evaluate(frame - 1)
     assert isclose(actual, wanted, abs_tol=1e-5), (frame, "FCurve", wanted, actual)
+for frame, wanted in (*keys, (61, 0), (76, 2.015625)):
     scene.frame_set(int(frame), subframe=frame-int(frame))
     actual = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).location.x
     assert isclose(actual, wanted, abs_tol=1e-5), (frame, "NLA", wanted, actual)
@@ -284,7 +289,8 @@ base = mesh.data.vertices[30].co.copy()
 strip, = (strip for track in keys.animation_data.nla_tracks for strip in track.strips
           if strip.action.get("unity_name") == "Blink and Lift")
 strip.mute = False
-strip.repeat = 1
+strip.use_animated_time = False
+strip.frame_end = 31.
 for frame, weight, delta in [(1,0,(0,0,0)), (16,50,(.25,-.1,.05)), (31,100,(.3,-.2,.4))]:
     scene.frame_set(frame)
     deps = bpy.context.evaluated_depsgraph_get()
