@@ -19,10 +19,32 @@ SUPPORT_TYPES = {".fbx": "FBX", ".mat": "Material", ".shader": "Shader"}
 BUILTIN_STANDARD = ("0000000000000000f000000000000000", "46")
 
 
+class UnityYamlLoader(yaml.BaseLoader):
+    """Keep identifiers lexical and reject repeated fields in a Unity file."""
+
+    def construct_mapping(self, node, deep=False):
+        fields = {}
+        for key, value in node.value:
+            name = self.construct_object(key, deep=deep)
+            if name in fields:
+                raise Hold(f"Repeated Unity YAML field {name!r}")
+            fields[name] = self.construct_object(value, deep=deep)
+        return fields
+
+
+def unity_switch(value):
+    normalized = str(value).casefold()
+    if normalized in {"1", "true"}:
+        return True
+    if normalized in {"0", "false"}:
+        return False
+    raise Hold(f"Invalid Unity boolean {value!r}")
+
+
 def unity_yaml(content):
     text = content.decode("utf-8-sig")
     text = re.sub(r"(?m)^--- !u!\d+ &-?\d+(?: stripped)?\s*$", "---", text)
-    data = yaml.safe_load(text)
+    data = yaml.load(text, Loader=UnityYamlLoader)
     if not isinstance(data, dict):
         raise Hold("Unity YAML does not contain one record")
     return data
@@ -162,12 +184,23 @@ class Materials:
             raise Hold(f"Texture metadata GUID disagrees with package GUID {guid}")
         importer = meta.get("TextureImporter", {})
         settings = importer.get("textureSettings", {})
-        u = settings.get("wrapU", settings.get("wrapMode", 0))
-        v = settings.get("wrapV", settings.get("wrapMode", 0))
+        mipmaps = importer.get("mipmaps", {})
+        bumpmap = importer.get("bumpmap", {})
+        normal_type = int(importer.get("textureType", 0)) == 1
+        from_height = unity_switch(bumpmap.get("convertToNormalMap", importer.get("convertToNormalMap", 0)))
+        flip_green = unity_switch(bumpmap.get("flipGreenChannel", importer.get("flipGreenChannel", 0)))
+        srgb = unity_switch(mipmaps.get("sRGBTexture", importer.get("sRGBTexture", 1)))
+        wrap = settings.get("wrapMode", 0)
+        u = int(settings.get("wrapU", wrap))
+        v = int(settings.get("wrapV", wrap))
         if u != v or u not in (0, 1):
             raise Hold(f"Texture GUID {guid} uses unsupported wrap settings")
-        result = {"id": self.identity(guid), "name": path.stem, "wrap": u,
-                  "filter": settings.get("filterMode", 1), "color_space": int(bool(importer.get("sRGBTexture", 1)))}
+        result = {
+            "id": self.identity(guid), "name": path.stem, "wrap": u,
+            "filter": int(settings.get("filterMode", 1)), "color_space": int(srgb and not normal_type),
+            "authored_normal": normal_type and not from_height, "flip_green": flip_green,
+            "alpha_from_input": int(importer.get("alphaUsage", 1)) == 1,
+        }
         if not self.index_only:
             target = self.stage / "images" / f"{self.identity(guid)}.png"
             target.parent.mkdir(exist_ok=True)
@@ -229,18 +262,24 @@ class Materials:
         keywords = obj.get("m_ValidKeywords") or obj.get("m_ShaderKeywords") or []
         images = {}
 
-        def resolve_texture(slot):
+        def resolve_texture(slot, usage="color"):
             pointer = textures[slot]["reference"]
             target = pointer["guid"]
             image = self.texture(target)
+            if usage == "normal" and not image["authored_normal"]:
+                return None
+            if usage in {"normal", "packed"}:
+                image = image | {"id": image["id"] + "-packed", "alpha_mode": "CHANNEL_PACKED"}
             images[image["id"]] = image
             link(self.reference(target, "Texture2D") | {"file_id": pointer["file_id"]}, slot)
-            return {key: value for key, value in textures[slot].items() if key != "reference"} | {"image": image["id"]}
+            binding = {key: value for key, value in textures[slot].items() if key != "reference"}
+            return binding | {"image": image["id"], "alpha_from_input": image["alpha_from_input"],
+                              "flip_green": image["flip_green"] if usage == "normal" else False}
 
         spec = plan_material(
             self.identity(guid), name, shader, ref["id"], textures=textures, floats=floats, ints=ints,
             colors=colors, keywords=keywords.split() if isinstance(keywords, str) else keywords,
-            render_queue=obj.get("m_CustomRenderQueue"), preview=self.preview, resolve_texture=resolve_texture,
+            render_queue=int(obj.get("m_CustomRenderQueue", -1)), preview=self.preview, resolve_texture=resolve_texture,
         )
         return {"spec": spec, "source": self.reference(guid, "Material"),
                 "images": images, "dependencies": references, "edges": edges}

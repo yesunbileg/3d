@@ -270,14 +270,20 @@ class Package:
             } for slot, item in texenvs.items()
         }
 
-        def resolve_texture(slot):
+        def resolve_texture(slot, usage="color"):
+            # Compiled normal payloads can use platform-specific swizzles.
+            if usage == "normal":
+                return None
             texture, image_id = self.target(reader, slot, texenvs[slot].m_Texture, "Texture2D")
             image = self.cache.texture(texture)
-            self.images[image_id] = image
             if image.get("stream"):
                 self.refs[image_id]["stream"] = image["stream"]
             if image["wrap"] not in {0, 1}:
                 raise Hold(f"Texture {image['name']!r} uses unsupported wrap settings")
+            if usage == "packed":
+                image_id += "-packed"
+                image = image | {"id": image_id, "alpha_mode": "CHANNEL_PACKED"}
+            self.images[image_id] = image
             return {"image": image_id, "scale": textures[slot]["scale"], "offset": textures[slot]["offset"]}
 
         self.materials[uid] = plan_material(
@@ -349,7 +355,9 @@ class Package:
             material, mid = self.target(reader, f"material[{index}]", pointer, "Material")
             self.material(material)
             converted = self.materials[mid]
-            has_texture = converted["base"] or (converted["emission"] and converted["emission"]["texture"])
+            emission = converted["emission"]
+            has_texture = (converted["base"] or converted["normal"] or converted["metallic_map"]
+                           or (emission and emission["texture"]))
             if has_texture and "UV0" not in mesh["uvs"]:
                 raise Hold("A textured material has no source UV0 layer")
             materials.append(mid)

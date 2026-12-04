@@ -228,7 +228,7 @@ def tone():
     return result.getvalue()
 
 
-def make_fixture(path, shader_name="Standard"):
+def make_fixture(path, shader_name="Standard", *, packed_pbr=False):
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     shader_tree = version_tree("Shader")
@@ -308,9 +308,19 @@ def make_fixture(path, shader_name="Standard"):
             ],
         }),
     }
+    images = {100: ("Texture2D", texture)}
+    if packed_pbr:
+        panel = objects[41][1]
+        panel["m_ValidKeywords"] = ["_METALLICGLOSSMAP"]
+        panel["m_SavedProperties"]["m_Floats"].append(("_GlossMapScale", 0.35))
+        panel["m_SavedProperties"]["m_TexEnvs"].append(("_MetallicGlossMap", {
+            "m_Texture": ptr(101, 1), "m_Scale": vec(0.25, 0.25), "m_Offset": vec(0.1, 0.2),
+        }))
+        images[101] = ("Texture2D", texture | {"m_ColorSpace": 0, "m_Name": "Metal", "image data": bytes((128, 0, 0, 192)) * 1024,
+                                            "m_StreamData": {"offset": 0, "size": 0, "path": ""}})
     (path / "beacons.bundle").write_bytes(bundle({
         CAB: (serialize(objects, externals=(MATERIAL_CAB,)), 4),
-        MATERIAL_CAB: (serialize({100: ("Texture2D", texture)}), 4),
+        MATERIAL_CAB: (serialize(images), 4),
         RES: (payload + pixels, 0),
     }))
     return path

@@ -12,7 +12,7 @@ from gametoblend.indexing import source_index
 from gametoblend.isolation import worker
 from gametoblend.materials import plan_material
 from gametoblend.pipeline import run
-from gametoblend.unitypackage import PackArchive, parse_material_list
+from gametoblend.unitypackage import PackArchive, parse_material_list, unity_yaml
 
 
 SHADER = "c" * 32
@@ -85,12 +85,14 @@ bpy.ops.export_scene.fbx(filepath=__file__.replace('make_fbx.py', 'TrialScanner.
     return stage / "TrialScanner.fbx"
 
 
-def material(name, textures, colors, floats):
+def material(name, textures, colors, floats, *, keywords=(), texture_scales=None):
+    texture_scales = texture_scales or {}
     envelope = {
-        "Material": {"m_Name": name, "m_Shader": {"fileID": 4800000, "guid": SHADER, "type": 3},
+        "Material": {"m_Name": name, "m_ValidKeywords": list(keywords), "m_Shader": {"fileID": 4800000, "guid": SHADER, "type": 3},
                      "m_CustomRenderQueue": -1, "m_SavedProperties": {
                          "m_TexEnvs": [{key: {"m_Texture": {"fileID": 2800000, "guid": guid, "type": 3},
-                                             "m_Scale": {"x": 1.5, "y": 1.0}, "m_Offset": {"x": 0.1, "y": 0.0}}}
+                                             "m_Scale": {"x": texture_scales.get(key, 1.5), "y": 1.0},
+                                             "m_Offset": {"x": 0.1, "y": 0.0}}}
                                        for key, guid in textures.items()],
                          "m_Colors": [{key: dict(zip("rgba", value))} for key, value in colors.items()],
                          "m_Floats": [{key: value} for key, value in floats.items()],
@@ -100,7 +102,7 @@ def material(name, textures, colors, floats):
     return ("%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n--- !u!21 &2100000\n" + body).encode()
 
 
-def pack(path, model=None, *, include_glow=True, include_list=True):
+def pack(path, model=None, *, include_glow=True, include_list=True, assets=None, importers=None):
     slots = {
         SHADER: ("Assets/Fixture/PaintedGlow.shader", b'Shader "Fixture/Painted Glow" { }\n'),
         BASE: ("Assets/Fixture/Panel Atlas.png", png((10, 82, 144, 255))),
@@ -119,9 +121,11 @@ def pack(path, model=None, *, include_glow=True, include_list=True):
         slots[GLOW] = ("Assets/Fixture/Glow.png", png((17, 42, 180, 255)))
     if model:
         slots[MODEL] = ("Assets/Fixture/Nested/TrialScanner.fbx", model.read_bytes())
+    slots.update(assets or {})
+    importers = importers or {}
     with tarfile.open(path, "w:gz") as archive:
         for guid, (pathname, data) in slots.items():
-            meta = f"fileFormatVersion: 2\nguid: {guid}\n".encode()
+            meta = f"fileFormatVersion: 2\nguid: {guid}\n{importers.get(guid, '')}".encode()
             for member, payload in [("asset", data), ("asset.meta", meta), ("pathname", pathname.encode())]:
                 info = tarfile.TarInfo(f"{guid}/{member}")
                 info.size = len(payload)
@@ -205,3 +209,86 @@ def test_material_list_cannot_guess_between_same_named_fbx_files(tmp_path):
     models = [entry for entry in result["entries"] if entry["source"]["class"] == "FBX"]
     assert len(models) == 2
     assert all(entry["status"] == "HOLD" and "multiple FBX" in entry["reasons"][0] for entry in models)
+
+
+
+@pytest.mark.parametrize("shader, keyword, albedo_alpha", [
+    ("Standard", "_METALLICGLOSSMAP", False),
+    ("Universal Render Pipeline/Lit", "_METALLICSPECGLOSSMAP", True),
+])
+def test_editor_pbr_maps_from_verified_shader_inputs(tmp_path, shader, keyword, albedo_alpha):
+    model = make_fbx(tmp_path / "SourceFiles")
+    tex = "_BaseMap" if albedo_alpha else "_MainTex"
+    tint = "_BaseColor" if albedo_alpha else "_Color"
+    # An unquoted all-digit GUID must retain its leading zeros.
+    normal_guid = "00000000000000001111222233334444"
+    metal_guid = "9" * 32
+    keywords = [keyword, "_NORMALMAP"]
+    if albedo_alpha:
+        keywords.append("_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A")
+    panel = material(
+        "Lit Panel",
+        {tex: BASE, "_BumpMap": normal_guid, "_MetallicGlossMap": metal_guid},
+        {tint: (0.5, 0.7, 0.8, 1)},
+        {"_Glossiness": 0.2, "_GlossMapScale": 0.45, "_Smoothness": 0.65, "_BumpScale": 0.75},
+        keywords=keywords, texture_scales={tex: 2.5, "_BumpMap": 0.5, "_MetallicGlossMap": 0.25},
+    )
+    assets = {
+        SHADER: ("Assets/Fixture/Surface.shader", f'Shader "{shader}" {{ }}'.encode()),
+        PANEL: ("Assets/Fixture/PanelSurface.mat", panel),
+        BASE: ("Assets/Fixture/Panels.png", png((48, 96, 165, 76))),
+        normal_guid: ("Assets/Fixture/Normal.png", png((129, 180, 240, 255))),
+        metal_guid: ("Assets/Fixture/Gloss.png", png((145, 9, 2, 206))),
+        CASING: ("Assets/Fixture/CasingSurface.mat", material("Casing", {}, {tint: (0.2, 0.1, 0.03, 1)}, {})),
+    }
+    importers = {
+        normal_guid: ("TextureImporter:\n  textureType: 1\n  bumpmap:\n    flipGreenChannel: 1\n"
+                      + ("    convertToNormalMap: 1\n" if albedo_alpha else "")),
+        metal_guid: "TextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n",
+    }
+    path = pack(tmp_path / "PBR.unitypackage", model, assets=assets, importers=importers)
+    library, manifest = run(path, tmp_path / "out", tmp_path / "pbr.db", NOTE,
+                            material_preview=True, only="TrialScanner", timeout=120)
+    model, = manifest["entries"]
+    assert model["status"] == "PREVIEW", model.get("reasons")
+    assert {"metallic_red_channel", "smoothness_alpha_channel"} <= set(model["qa"])
+    assert file_hash(library / model["file"]) == model["sha256"]
+    material_map, = model["material_approximations"]
+    assert material_map["metallic"] == {"texture_slot": "_MetallicGlossMap", "channel": "red"}
+    assert material_map["roughness"] == {
+        "texture_slot": "_BaseMap" if albedo_alpha else "_MetallicGlossMap", "channel": "alpha",
+        "scale_property": "_Smoothness" if albedo_alpha else "_GlossMapScale",
+        "scale": 0.65 if albedo_alpha else 0.45,
+    }
+    if albedo_alpha:
+        assert "_BumpMap" in material_map["unmapped_texture_slots"]
+        assert "normal_mapping" not in model["qa"]
+    else:
+        assert material_map["normal"] == {"texture_slot": "_BumpMap", "strength": 0.75, "flip_green": True}
+        assert "normal_mapping" in model["qa"]
+        assert normal_guid in {ref["guid"] for ref in model["dependencies"].values()}
+
+
+def test_material_yaml_preserves_identifiers_and_rejects_duplicate_properties():
+    material = unity_yaml(b"Material:\n  m_Name: On\n  guid: 00000000000000000000123400000000\n")
+    assert material["Material"] == {"m_Name": "On", "guid": "00000000000000000000123400000000"}
+    with pytest.raises(Hold, match="Repeated Unity YAML field '_Glossiness'"):
+        unity_yaml(b"Material:\n  _Glossiness: 0.35\n  _Glossiness: 0.85\n")
+
+
+def test_standard_scalar_ignores_obsolete_urp_smoothness_value():
+    spec = plan_material("id", "Panel", "Standard", "shader", textures={}, floats={"_Glossiness": 0.2, "_Smoothness": 0.8},
+                         ints={}, colors={}, keywords=[], render_queue=-1, preview=False,
+                         resolve_texture=lambda key: pytest.fail(f"Unexpected texture {key}"))
+    assert spec["roughness"] == pytest.approx(0.8)
+
+
+
+def test_urp_does_not_sample_obsolete_main_texture():
+    spec = plan_material("id", "Panel", "Universal Render Pipeline/Lit", "shader",
+                         textures={"_MainTex": {"reference": BASE}, "_BaseMap": {"reference": None}},
+                         floats={"_Glossiness": 0.98, "_Mode": 2}, ints={}, colors={}, keywords=[],
+                         render_queue=-1, preview=False,
+                         resolve_texture=lambda key: pytest.fail(f"Unexpected texture {key}"))
+    assert spec["approximation"] is None and spec["base"] is None
+    assert spec["roughness"] == 0.5

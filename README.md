@@ -69,7 +69,7 @@ SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-
 
 ## Ойролцоо material
 
-GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Ил тод эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Normal map, transparency болон тусгай shader effect-ийг тусад нь шалгана.
+GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Ил тод эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Transparency болон тусгай shader effect-ийг тусад нь шалгана.
 
 
 ## Unity editor package ба FBX
@@ -87,3 +87,20 @@ Unity-ээс экспортолсон `.unitypackage` доторх material, sha
 Blender эхлээд FBX-ийг импортлоод material-уудыг холбоно. Хадгалсан `.blend`-ийг дахин нээж mesh, transform/pivot, UV, bone, weight, Action keyframe болон material slot импортын үед байснаараа хадгалагдсан эсэхийг шалгана. Эдгээрийг Unity доторх prefab харагдацтай тулгахад тухайн төслийн нэмэлт өгөгдөл хэрэгтэй тул FBX гаралт `PREVIEW` төлөвтэй.
 
 Энэ хэрэгжүүлэлтэд Synty Unity-to-Godot Converter-ийн GUID-аар dependency тогтоох, prefab дотор material slot-ын дарааллыг хадгалах, tint ба emission property-г тус тусад нь оноох аргыг ашигласан. Shader нэр болон property-г эх өгөгдлөөс авдаг. Blender-ийн node урсгал дээр өөрийн хэрэгжүүлэлт ашигласан. [Судалсан хувилбар](https://github.com/DeniedWorks/synty-godot-converter/tree/e58a4b87ea3f5b6847c7ac8b14909f03a65adfed)
+
+
+## Normal болон гялбааны зураг
+
+`--material-preview` горимд дараах тохиргоог эх материал болон texture-ийн тохиргооноос уншина.
+
+- **Normal map.** `.unitypackage`-ийн `TextureImporter` tangent-space normal зураг заасан үед Blender-ийн `Normal Map` node-д Non-Color байдлаар холбоно. `flipGreenChannel` байвал G сувгийг эргүүлнэ. Height map-аас normal үүсгэдэг тохиргоо болон compiled normal-ийн swizzle нь индексэд шалгах зүйлээр гарна. [Unity-ийн normal map тохиргоо](https://docs.unity3d.com/Manual/texture-type-normal-map.html)
+- **Металл, гялбаа.** Standard болон URP Lit-ийн баталгаатай shader variant дээр `_MetallicGlossMap`-ийн R сувгийг Metallic-д холбоно. Roughness нь `1 − alpha × scale`. Сонгогдсон variant-аас хамаарч alpha нь packed map эсвэл base texture-ээс ирнэ. Standard `_GlossMapScale`, URP Lit `_Smoothness` хэрэглэнэ. [Unity Standard Metallic](https://docs.unity3d.com/Manual/StandardShaderMaterialParameterMetallic.html) · [URP Lit-ийн эх код](https://github.com/Unity-Technologies/Graphics/blob/2022.3/staging/Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl)
+- **Texture importer.** `.meta`-ийн `mipmaps.sRGBTexture` болон хуучин байрлал дахь `sRGBTexture`-ийг уншина. GUID-ийн эхний тэгүүд, material-ийн нэр хадгалагдана. Давтагдсан YAML property `HOLD` тайлбартай гарна.
+
+### Харьцуулсан хэрэгслүүд
+
+| Repo | Шалгасан хэсэг |
+| --- | --- |
+| [Unitypackage Importer](https://github.com/utagestudio/unitypackage_loader/tree/ae93f43bb4a533725e8cd14a90fce839d4f2aeda) | Standard, URP болон TextureImporter-ийн дүрэм. Хоёр shader-ийн жишээн дээр texture slot, alpha-ийн эх, scale, scalar утгуудыг тулгасан. |
+| [unitypackage_godot](https://github.com/barcoderdev/unitypackage_godot/tree/63ca781aff8ff3ab94c32f7f114fea6249e07f2b) | GUID болон fileID холбоос, Godot material-ийн хэрэглээ. Судалсан хувилбарт normal map ба smoothness-ийн зарим тохиргоо хоосон үлддэг. |
+| [Unity Asset Extractor](https://github.com/Sunberry95/Unity-Asset-Extractor/tree/85cc7c3b6c83e47a2331fbd32eb22eae9d6cb9b9) | GUID, pathname болон файл гаргах бүтэц. GameToBlend-ийн material node ба Blender QA-д тусдаа хэрэгжүүлэлт ашиглана. |

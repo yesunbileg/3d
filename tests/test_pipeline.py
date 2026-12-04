@@ -122,3 +122,17 @@ def test_custom_material_preview_has_explicit_status(tmp_path):
     assert file_hash(library / entry["file"]) == entry["sha256"]
     _, missing = run(*args, only="Incomplete Beacon", material_preview=True)
     assert missing["summary"]["HOLD"] == 1
+
+
+
+def test_compiled_unity_packed_metallic_preview(tmp_path):
+    source = make_fixture(tmp_path / "input", packed_pbr=True)
+    library, preview = run(source, tmp_path / "out", tmp_path / "history.db", NOTE,
+                           only="Survey Beacon", material_preview=True)
+    entry, = preview["entries"]
+    assert entry["status"] == "PREVIEW", entry.get("reasons")
+    assert {"metallic_red_channel", "smoothness_alpha_channel"} <= set(entry["qa"])
+    mapping, = entry["material_approximations"]
+    assert mapping["roughness"]["texture_slot"] == "_MetallicGlossMap"
+    assert mapping["roughness"]["scale"] == pytest.approx(0.35)
+    assert file_hash(library / entry["file"]) == entry["sha256"]

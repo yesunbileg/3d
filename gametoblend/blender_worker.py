@@ -84,10 +84,12 @@ def load_images(spec, staging):
     by_data = {}
     for uid, settings in spec["images"].items():
         # Filtering & wrap settings live on the texture node. Color space lives on the image.
-        key = (settings["sha256"], settings["color_space"])
+        alpha_mode = settings.get("alpha_mode", "STRAIGHT")
+        key = (settings["sha256"], settings["color_space"], alpha_mode)
         if key not in by_data:
             image = bpy.data.images.load(str(artifact(staging, settings["path"])), check_existing=False)
             image.name = named(settings["name"], uid)
+            image.alpha_mode = alpha_mode
             if settings["color_space"] == 0:
                 image.colorspace_settings.name = "Non-Color"
             elif settings["color_space"] not in {1, None}:
@@ -106,7 +108,7 @@ def emission_parameters(spec):
     return (r / gain, g / gain, b / gain, a), strength * gain
 
 
-def link_tinted_texture(graph, label, socket, binding, tint_value, textures, metadata, uv_map, y):
+def map_texture(graph, label, binding, textures, metadata, uv_map, y):
     create = graph.nodes.new
     uv = create("ShaderNodeUVMap")
     uv.uv_map = uv_map
@@ -126,7 +128,12 @@ def link_tinted_texture(graph, label, socket, binding, tint_value, textures, met
     tex.interpolation = "Closest" if settings["filter"] == 0 else "Linear"
     tex.extension = "REPEAT" if settings["wrap"] == 0 else "EXTEND"
     graph.links.new(mapping.outputs[0], tex.inputs["Vector"])
-    tint = create("ShaderNodeMixRGB")
+    return tex
+
+
+def link_tinted_texture(graph, label, socket, binding, tint_value, textures, metadata, uv_map, y):
+    tex = map_texture(graph, label, binding, textures, metadata, uv_map, y)
+    tint = graph.nodes.new("ShaderNodeMixRGB")
     tint.name = "Source Tint" if label == "Base" else f"Source {label} Tint"
     tint.location = (0, y)
     tint.blend_type = "MULTIPLY"
@@ -135,6 +142,54 @@ def link_tinted_texture(graph, label, socket, binding, tint_value, textures, met
     graph.links.new(tex.outputs["Color"], tint.inputs[1])
     graph.links.new(tint.outputs[0], socket)
     return tex
+
+
+def data_node(graph, kind, name, location):
+    node = graph.nodes.new(kind)
+    node.name = name
+    node.location = location
+    return node
+
+
+def map_surface_inputs(graph, shader, spec, images, metadata, uv_map):
+    normal = spec.get("normal")
+    if normal:
+        binding = normal["texture"]
+        source = map_texture(graph, "Normal", binding, images, metadata, uv_map, -780).outputs["Color"]
+        if binding["flip_green"]:
+            separate = data_node(graph, "ShaderNodeSeparateColor", "Source Normal Channels", (-160, -780))
+            invert = data_node(graph, "ShaderNodeMath", "Flip Source Green", (0, -950))
+            combine = data_node(graph, "ShaderNodeCombineColor", "Recombine Source Normal", (160, -780))
+            invert.operation = "SUBTRACT"
+            invert.inputs[0].default_value = 1
+            graph.links.new(source, separate.inputs["Color"])
+            graph.links.new(separate.outputs["Green"], invert.inputs[1])
+            graph.links.new(invert.outputs[0], combine.inputs["Green"])
+            for name in ("Red", "Blue"):
+                graph.links.new(separate.outputs[name], combine.inputs[name])
+            source = combine.outputs["Color"]
+        node = data_node(graph, "ShaderNodeNormalMap", "Unity Normal Map", (360, -780))
+        node.uv_map = uv_map
+        node.inputs["Strength"].default_value = normal["strength"]
+        graph.links.new(source, node.inputs["Color"])
+        graph.links.new(node.outputs["Normal"], shader.inputs["Normal"])
+
+    metallic = spec.get("metallic_map")
+    if metallic:
+        texture = map_texture(graph, "Metallic", metallic, images, metadata, uv_map, -1180)
+        separate = data_node(graph, "ShaderNodeSeparateColor", "Unity Metallic Channels", (-100, -1180))
+        graph.links.new(texture.outputs["Color"], separate.inputs["Color"])
+        graph.links.new(separate.outputs["Red"], shader.inputs["Metallic"])
+    smoothness = spec.get("smoothness_map")
+    if smoothness:
+        label = "Base" if smoothness["source"] == "base" else "Metallic"
+        alpha = graph.nodes[f"Source {label} Texture"].outputs["Alpha"]
+        roughness = data_node(graph, "ShaderNodeMath", "Unity Smoothness to Roughness", (105, -1180))
+        roughness.operation = "MULTIPLY_ADD"
+        roughness.inputs[1].default_value = -smoothness["scale"]
+        roughness.inputs[2].default_value = 1
+        graph.links.new(alpha, roughness.inputs[0])
+        graph.links.new(roughness.outputs[0], shader.inputs["Roughness"])
 
 
 def assign_material(spec, images, source_images):
@@ -175,6 +230,7 @@ def assign_material(spec, images, source_images):
         if emission["texture"]:
             link_tinted_texture(graph, "Emission", socket, emission["texture"], emission_color,
                                 images, source_images, uv_map, -410)
+    map_surface_inputs(graph, shader, spec, images, source_images, uv_map)
     if base:
         graph.nodes.active = tex
     return material
@@ -540,9 +596,8 @@ def check(condition, statement):
         raise Hold(statement)
 
 
-def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_map):
+def verify_texture(nodes, label, binding, images, uv_map):
     tex = nodes[f"Source {label} Texture"]
-    tint = nodes["Source Tint" if label == "Base" else f"Source {label} Tint"]
     mapping = nodes["Source UV Transform" if label == "Base" else f"Source {label} UV Transform"]
     image = tex.image
     original = images[binding["image"]]
@@ -551,6 +606,7 @@ def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_m
     check(hashlib.sha256(image.packed_file.data).hexdigest() == original["sha256"]
           and list(image.size) == original["size"], f"Packed {label.lower()} texture differs from source")
     check((image.colorspace_settings.name == "Non-Color") == (original["color_space"] == 0)
+          and image.alpha_mode == original.get("alpha_mode", "STRAIGHT")
           and tex.extension == ("REPEAT" if original["wrap"] == 0 else "EXTEND")
           and tex.interpolation == ("Closest" if original["filter"] == 0 else "Linear"),
           "Source texture color space, wrap or filtering changed")
@@ -558,10 +614,65 @@ def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_m
           and close_flat(mapping.inputs["Location"].default_value, (*binding["offset"], 0)),
           f"Source {label.lower()} UV transform changed")
     check(mapping.inputs["Vector"].links[0].from_node.uv_map == uv_map
-          and tex.inputs["Vector"].links[0].from_node == mapping
-          and color.links[0].from_node == tint and tint.inputs[1].links[0].from_node == tex
+          and tex.inputs["Vector"].links[0].from_node == mapping, f"Source {label.lower()} UV input changed")
+    return tex
+
+
+def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_map):
+    tex = verify_texture(nodes, label, binding, images, uv_map)
+    tint = nodes["Source Tint" if label == "Base" else f"Source {label} Tint"]
+    check(color.links[0].from_node == tint and tint.inputs[1].links[0].from_node == tex
           and tint.blend_type == "MULTIPLY" and tint.inputs[0].default_value == 1
           and close_flat(tint.inputs[2].default_value, tint_value), f"Source {label.lower()} texture or tint is disconnected")
+
+
+def verify_surface_inputs(nodes, shader, spec, images, uv_map):
+    normal = spec.get("normal")
+    if normal:
+        binding = normal["texture"]
+        texture = verify_texture(nodes, "Normal", binding, images, uv_map)
+        source = texture.outputs["Color"]
+        if binding["flip_green"]:
+            separate = nodes["Source Normal Channels"]
+            invert = nodes["Flip Source Green"]
+            combine = nodes["Recombine Source Normal"]
+            check(separate.inputs["Color"].links[0].from_socket == source
+                  and invert.operation == "SUBTRACT" and invert.inputs[0].default_value == 1
+                  and invert.inputs[1].links[0].from_socket == separate.outputs["Green"]
+                  and combine.inputs["Green"].links[0].from_socket == invert.outputs[0]
+                  and all(combine.inputs[name].links[0].from_socket == separate.outputs[name] for name in ("Red", "Blue")),
+                  "Normal map green-channel conversion changed")
+            source = combine.outputs["Color"]
+        node = nodes["Unity Normal Map"]
+        check(node.space == "TANGENT" and node.uv_map == uv_map
+              and math.isclose(node.inputs["Strength"].default_value, normal["strength"], rel_tol=1e-6, abs_tol=TOL)
+              and node.inputs["Color"].links[0].from_socket == source
+              and shader.inputs["Normal"].links[0].from_socket == node.outputs["Normal"],
+              "Tangent-space normal mapping changed")
+    metallic = spec.get("metallic_map")
+    if metallic:
+        texture = verify_texture(nodes, "Metallic", metallic, images, uv_map)
+        channels = nodes["Unity Metallic Channels"]
+        check(channels.inputs["Color"].links[0].from_socket == texture.outputs["Color"]
+              and shader.inputs["Metallic"].links[0].from_socket == channels.outputs["Red"],
+              "Metallic must read the red channel")
+    smoothness = spec.get("smoothness_map")
+    if smoothness:
+        label = "Base" if smoothness["source"] == "base" else "Metallic"
+        alpha = nodes[f"Source {label} Texture"].outputs["Alpha"]
+        transform = nodes["Unity Smoothness to Roughness"]
+        check(transform.operation == "MULTIPLY_ADD"
+              and close_flat((transform.inputs[1].default_value, transform.inputs[2].default_value),
+                             (-smoothness["scale"], 1))
+              and transform.inputs[0].links[0].from_socket == alpha
+              and shader.inputs["Roughness"].links[0].from_socket == transform.outputs[0],
+              "Roughness must use 1 minus the scaled source alpha")
+
+
+def material_checks(materials):
+    labels = {"emission": "emission_mapping", "normal": "normal_mapping",
+              "metallic_map": "metallic_red_channel", "smoothness_map": "smoothness_alpha_channel"}
+    return [check for key, check in labels.items() if any(mat.get(key) for mat in materials.values())]
 
 
 def verify_material(material, spec, images):
@@ -592,6 +703,7 @@ def verify_material(material, spec, images):
             verify_tinted_texture(nodes, "Emission", socket, emission["texture"], tint, images, uv_map)
         else:
             check(not socket.is_linked and close_flat(socket.default_value, tint), "Source emission color changed")
+    verify_surface_inputs(nodes, shader, spec, images, uv_map)
 
 
 def verify_skin(obj, source, nodes, depsgraph):
@@ -724,8 +836,7 @@ def validate(spec, destination, catalog):
             if uid in spec["materials"]:
                 verify_material(material, spec["materials"][uid], spec["images"])
         checks = ["asset_catalog", "preview", "source_graph", "fbx_import_preservation", "material_slot_order", "packed_images"]
-        if any(material.get("emission") for material in spec["materials"].values()):
-            checks.append("emission_mapping")
+        checks.extend(material_checks(spec["materials"]))
         return checks
     nodes = {obj["unity_id"]: obj for obj in lib.objects if obj.get("unity_game_object")}
     renders = {obj["unity_id"]: obj for obj in lib.objects if obj.get("unity_role") == "renderer"}
@@ -774,8 +885,7 @@ def validate(spec, destination, catalog):
     verify_actions(spec["actions"], nodes, skins)
     checks = ["asset_catalog", "preview", "source_graph", "geometry", "uv_layers",
               "material_mappings", "packed_images", "unity_transforms"]
-    if any(material.get("emission") for material in spec["materials"].values()):
-        checks.append("emission_mapping")
+    checks.extend(material_checks(spec["materials"]))
     if spec["features"]["skin"]:
         checks.extend(("bind_pose", "skin_weights", "source_skin_deformation"))
     if spec["features"]["legacy_animation"]:
