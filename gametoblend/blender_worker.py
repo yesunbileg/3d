@@ -9,6 +9,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from gametoblend.animation import channel_sample
 from gametoblend.common import Hold, artifact, data_hash, dump, encode, error_text, file_hash, read, safe_name
 from gametoblend.materials import material_approximations
 
@@ -151,6 +152,26 @@ def data_node(graph, kind, name, location):
     return node
 
 
+def map_opacity(material, shader, spec):
+    graph = material.node_tree
+    material.surface_render_method = "DITHERED"
+    below = data_node(graph, "ShaderNodeMath", "Below Source Alpha Cutoff", (-160, -1450))
+    below.operation = "LESS_THAN"
+    below.inputs[0].default_value = spec["tint_alpha"]
+    below.inputs[1].default_value = spec["cutoff"]
+    if spec["texture_alpha"]:
+        combine = data_node(graph, "ShaderNodeMath", "Source Texture Alpha Times Tint", (-380, -1450))
+        combine.operation = "MULTIPLY"
+        combine.inputs[1].default_value = spec["tint_alpha"]
+        graph.links.new(graph.nodes["Source Base Texture"].outputs["Alpha"], combine.inputs[0])
+        graph.links.new(combine.outputs[0], below.inputs[0])
+    mask = data_node(graph, "ShaderNodeMath", "Unity Alpha Cutout", (70, -1450))
+    mask.operation = "SUBTRACT"
+    mask.inputs[0].default_value = 1
+    graph.links.new(below.outputs[0], mask.inputs[1])
+    graph.links.new(mask.outputs[0], shader.inputs["Alpha"])
+
+
 def map_surface_inputs(graph, shader, spec, images, metadata, uv_map):
     normal = spec.get("normal")
     if normal:
@@ -231,6 +252,11 @@ def assign_material(spec, images, source_images):
             link_tinted_texture(graph, "Emission", socket, emission["texture"], emission_color,
                                 images, source_images, uv_map, -410)
     map_surface_inputs(graph, shader, spec, images, source_images, uv_map)
+    if spec.get("opacity"):
+        map_opacity(material, shader, spec["opacity"])
+    for i, (slot, binding) in enumerate(sorted(spec.get("retained_textures", {}).items())):
+        extra = map_texture(graph, f"Unmapped {slot}", binding, images, source_images, uv_map, -1800-i*300)
+        extra.label = f"{slot} | retained source, not shader-mapped"
     if base:
         graph.nodes.active = tex
     return material
@@ -282,63 +308,288 @@ def create_skin(collection, renderer, mesh_obj, nodes):
     modifier.use_deform_preserve_volume = False
 
 
-def animation_points(curve, keys, component):
+def shape_property(channel_hash):
+    return f'unity_weight_{channel_hash:08x}'
+
+
+def shape_label_sets(channels):
+    reserved = {channel["name"] for channel in channels}
+
+    def available(base):
+        result = base
+        while result in reserved:
+            result += "_"
+        reserved.add(result)
+        return result
+
+    basis = available("Basis")
+    labels = []
+    for channel in channels:
+        frames = [available(f"Unity frame {channel['hash']:08x} {i + 1}") for i in range(len(channel["frames"]) - 1)]
+        labels.append([*frames, channel["name"]])
+    return basis, labels
+
+
+def shape_driver_expression(frames, index):
+    current = frames[index]["weight"]
+    previous = frames[index - 1]["weight"] if index else 0.
+    if len(frames) == 1:
+        return f"w / {current!r}"
+    increasing = f"(w - {previous!r}) / {(current - previous)!r}"
+    if index == len(frames) - 1:
+        return f"max(0, {increasing})"
+    following = frames[index + 1]["weight"]
+    decreasing = f"({following!r} - w) / {(following - current)!r}"
+    return f"max(0, min({increasing}, {decreasing}))"
+
+
+def shape_attribute(channel, frame_index, vector):
+    return f"UnityMorph{vector}_{channel['hash']:08x}_{frame_index}"
+
+
+def create_shapes(obj, renderer, mesh):
+    channels = mesh.get("blend_shapes", [])
+    if not channels:
+        return
+    basis, labels = shape_label_sets(channels)
+    obj.shape_key_add(name=basis)
+    data = obj.data.shape_keys
+    for channel, weight, names in zip(channels, renderer["blend_weights"], labels, strict=True):
+        control = shape_property(channel["hash"])
+        data[control] = float(weight)
+        for index, (frame, name) in enumerate(zip(channel["frames"], names, strict=True)):
+            key = obj.shape_key_add(name=name, from_mix=False)
+            if key.name != name:
+                raise Hold(f"Blender cannot preserve blend shape name {name!r}")
+            key.slider_min = -10
+            key.slider_max = 10
+            for vertex, delta, _, _ in frame["deltas"]:
+                key.data[vertex].co += Vector(axes(delta))
+            curve = key.driver_add("value")
+            driver = curve.driver
+            variable = driver.variables.new()
+            variable.name = "w"
+            source = variable.targets[0]
+            source.id_type = "KEY"
+            source.id = data
+            source.data_path = f'["{control}"]'
+            driver.expression = shape_driver_expression(channel["frames"], index)
+            if not driver.is_simple_expression:
+                raise Hold(f"Blend shape {name!r} cannot evaluate with autoexec disabled")
+            for vector, field, component in (("Normal", "normal", 2), ("Tangent", "tangent", 3)):
+                if frame[field]:
+                    attribute = obj.data.attributes.new(shape_attribute(channel, index, vector), "FLOAT_VECTOR", "POINT")
+                    for delta in frame["deltas"]:
+                        attribute.data[delta[0]].vector = axes(delta[component])
+
+
+def shape_coordinates(obj, depsgraph):
+    shapes = obj.data.shape_keys.evaluated_get(depsgraph)
+    basis = shapes.reference_key
+    coordinates = [point.co.copy() for point in basis.data]
+    for key in shapes.key_blocks:
+        if key == basis or not key.value:
+            continue
+        for index, point in enumerate(key.data):
+            coordinates[index] += (point.co - basis.data[index].co) * key.value
+    return coordinates
+
+
+def animation_points(curve, keys, *, loop=False):
+    if loop and len(keys) > 1:
+        curve.modifiers.new("CYCLES")
     curve.keyframe_points.add(len(keys))
-    for i, (point, (time, value, slope_in, slope_out)) in enumerate(zip(curve.keyframe_points, keys, strict=True)):
+    offset = 0.
+    for i, (point, (time, value, slope_in, slope_out, interpolation, jump)) in enumerate(
+        zip(curve.keyframe_points, keys, strict=True)
+    ):
         previous = keys[i - 1][0] if i else time - 1 / FPS
         following = keys[i + 1][0] if i + 1 < len(keys) else time + 1 / FPS
         left, right = (time - previous) / 3, (following - time) / 3
-        frame, v = time * FPS + 1, value[component]
-        point.co = (frame, v)
-        point.interpolation = "BEZIER"
-        point.handle_left_type = point.handle_right_type = "FREE"
-        point.handle_left = (frame - left * FPS, v - left * slope_in[component])
-        point.handle_right = (frame + right * FPS, v + right * slope_out[component])
+        frame = time * FPS + 1
+        if jump:
+            # Keep an editable continuous FCurve. Apply the serialized change of value at the key.
+            offset += jump
+            modifier = curve.modifiers.new("GENERATOR")
+            modifier.use_additive = True
+            modifier.coefficients = (jump, 0.)
+            modifier.use_restricted_range = True
+            modifier.frame_start = frame
+            modifier.frame_end = modifier.bl_rna.properties["frame_end"].hard_max
+        value -= offset
+        point.co = (frame, value)
+        point.interpolation = interpolation
+        if interpolation == "BEZIER" or (i and keys[i - 1][4] == "BEZIER"):
+            point.handle_left_type = point.handle_right_type = "FREE"
+            point.handle_left = (frame - left * FPS, value - left * slope_in)
+            point.handle_right = (frame + right * FPS, value + right * slope_out)
     curve.update()
 
 
-def actions_for_nodes(spec, nodes):
-    for clip in spec["actions"]:
-        by_node = {}
-        duration = max(curve["keys"][-1][0] for curve in clip["curves"])
-        for curve in clip["curves"]:
-            by_node.setdefault(curve["node"], []).append(curve)
-        for node, curves in by_node.items():
-            owner = nodes[node]
-            name = clip["name"] if len(by_node) == 1 else f"{clip['name']} / {owner['unity_name']}"
-            action = tag(bpy.data.actions.new(named(name, clip["id"])), clip["id"], clip["name"])
-            action["unity_target"] = node
-            action["unity_wrap_mode"] = clip["wrap"]
-            action.use_fake_user = True
-            for binding in curves:
-                for i, component in enumerate(AXES):
-                    curve = action.fcurves.new(binding["path"], index=i)
-                    animation_points(curve, binding["keys"], component)
-                    if clip["wrap"] == 2:
-                        curve.modifiers.new("CYCLES")
+def create_action_channels(action, owner):
+    if not hasattr(action, "slots"):
+        return None, action.fcurves
+    target = action.slots.new(id_type=owner.id_type, name=owner.name)
+    layer = action.layers[0] if action.layers else action.layers.new(name="Unity Source")
+    strip = layer.strips[0] if layer.strips else layer.strips.new(type="KEYFRAME")
+    return target, strip.channelbag(target, ensure=True).fcurves
+
+
+def action_channels(action):
+    if not hasattr(action, "slots"):
+        yield None, action.fcurves
+        return
+    for layer in action.layers:
+        for strip in layer.strips:
+            for channel in strip.channelbags:
+                yield channel.slot_handle, channel.fcurves
+
+
+def action_targets(clip, nodes, renders):
+    targets = {}
+    for binding in clip["curves"]:
+        if "renderer" in binding:
+            owner = renders[binding["renderer"]].data.shape_keys
+        else:
+            owner = nodes[binding["node"]]
+        targets.setdefault(owner, []).append(binding)
+    return targets
+
+
+def action_scalar_curves(binding):
+    path = binding["path"]
+    if path == "activation":
+        yield '["unity_active_self"]', 0, binding["channels"][0]
+        return
+    if "shape" in binding:
+        yield f'["{shape_property(binding["shape"])}"]', 0, binding["channels"][0]
+        return
+    if "keys" in binding:
+        for axis, component in enumerate(AXES):
+            yield path, axis, [[t, v[component], slope_in[component], slope_out[component], "BEZIER", 0.]
+                               for t, v, slope_in, slope_out in binding["keys"]]
+        return
+
+    channels = binding["channels"]
+    if path == "rotation_quaternion":
+        mapping = (3, 0, 2, 1)
+        multipliers = (1, -1, -1, -1)
+    elif path == "rotation_euler":
+        mapping = AXES
+        multipliers = (-math.pi / 180,) * 3
+    else:
+        mapping = AXES
+        multipliers = (1, 1, 1)
+    for axis, (component, multiplier) in enumerate(zip(mapping, multipliers, strict=True)):
+        yield path, axis, [[t, v * multiplier, slope_in * multiplier, slope_out * multiplier, mode, jump * multiplier]
+                           for t, v, slope_in, slope_out, mode, jump in channels[component]]
+
+
+def action_duration(clip):
+    if "duration" in clip:
+        return clip["duration"]
+    return max(curve["keys"][-1][0] for curve in clip["curves"])
+
+
+def new_action(clip, name, target=None):
+    action = tag(bpy.data.actions.new(named(name, clip["id"])), clip["id"], clip["name"])
+    action["unity_animation_owner"] = clip["owner"]
+    if target is not None:
+        action["unity_target"] = target.get("unity_id", target.name)
+    action["unity_wrap_mode"] = clip["wrap"]
+    action.use_fake_user = True
+    return action
+
+
+def rest_actions(clips):
+    owners = {}
+    for clip, targets in clips:
+        for owner, bindings in targets.items():
+            controls = owners.setdefault(owner, {})
+            for binding in bindings:
+                for path, axis, _ in action_scalar_curves(binding):
+                    if (path, axis) in controls:
+                        continue
+                    if path.startswith('["'):
+                        value = owner.path_resolve(path)
+                    elif path == "rotation_euler":
+                        value = owner.rotation_quaternion.to_euler("YXZ")[axis]
+                    else:
+                        value = getattr(owner, path)[axis]
+                    controls[path, axis] = value
+                if binding["path"].startswith("rotation"):
+                    controls["rotation_mode", 0] = bpy.types.Object.bl_rna.properties[
+                        "rotation_mode"].enum_items[owner.rotation_mode].value
+
+    if not owners:
+        return
+    merged = (bpy.data.actions.new("Unity Rest Pose")
+              if bpy.types.Action.bl_rna.properties.get("slots") is not None else None)
+    for owner, controls in owners.items():
+        action = merged if merged is not None else bpy.data.actions.new("Unity Rest Pose")
+        action["unity_role"] = "rest_action"
+        slot, channels = create_action_channels(action, owner)
+        for (path, axis), value in controls.items():
+            curve = channels.new(path, index=axis)
+            animation_points(curve, [[0., value, 0., 0., "CONSTANT", 0.], [1 / FPS, value, 0., 0., "CONSTANT", 0.]])
+            curve.update_autoflags(owner)
+        track = owner.animation_data_create().nla_tracks.new()
+        track.name = "Unity Rest Pose"
+        strip = track.strips.new(action.name, 1, action)
+        if slot is not None:
+            strip.action_slot = slot
+        strip.extrapolation = "HOLD"
+        track.lock = True
+
+
+def actions_for_nodes(spec, nodes, renders):
+    clips = [(clip, action_targets(clip, nodes, renders)) for clip in spec["actions"]]
+    rest_actions(clips)
+    for clip, targets in clips:
+        duration = action_duration(clip)
+        shared = new_action(clip, clip["name"]) if clip.get("encoding") == "packed" and bpy.types.Action.bl_rna.properties.get("slots") is not None else None
+        for owner, bindings in targets.items():
+            name = clip["name"] if len(targets) == 1 else f"{clip['name']} / {owner.name}"
+            action = shared if shared is not None else new_action(clip, name, owner)
+            action_slot, channels = create_action_channels(action, owner)
+            rotation = [binding for binding in bindings if binding["path"] in {"rotation_euler", "rotation_quaternion"}]
+            if len(rotation) > 1:
+                raise Hold(f"Clip {clip['name']!r} binds two rotation representations to {owner.name}")
+            if rotation:
+                binding = rotation[0]
+                mode = binding["rotation_order"] if binding["path"] == "rotation_euler" else "QUATERNION"
+                value = bpy.types.Object.bl_rna.properties["rotation_mode"].enum_items[mode].value
+                curve = channels.new("rotation_mode")
+                animation_points(curve, [[0., value, 0., 0., "CONSTANT", 0.]])
+                curve.update_autoflags(owner)
+            for binding in bindings:
+                for path, axis, keys in action_scalar_curves(binding):
+                    curve = channels.new(path, index=axis)
+                    animation_points(curve, keys, loop=clip["wrap"] == 2)
             animation = owner.animation_data_create()
             track = animation.nla_tracks.new()
             track.name = named(clip["name"], clip["id"])
-            track.mute = True
-            if duration > 0:
-                strip = track.strips.new(action.name, 1, action)
-                strip.use_sync_length = False
-                strip.action_frame_start = 1.0
-                strip.action_frame_end = duration * FPS + 1
-                strip.frame_start = 1.0
-                strip.frame_end = duration * FPS + 1
-                strip.extrapolation = "NOTHING"
-                bpy.context.scene.frame_end = max(bpy.context.scene.frame_end, math.ceil(strip.frame_end))
-            else:
-                # A one-key clip still needs a way to be selected on its original target.
-                track.strips.new(action.name, 1, action)
+            strip = track.strips.new(action.name, 1, action)
+            # Blender builds no time dependency for an owner with only muted tracks.
+            strip.mute = True
+            if action_slot is not None:
+                strip.action_slot = action_slot
+            strip.use_sync_length = False
+            strip.action_frame_start = 1.
+            strip.action_frame_end = max(1.001, duration * FPS + 1)
+            strip.frame_start = 1.
+            strip.frame_end = strip.action_frame_end
+            strip.extrapolation = "NOTHING"
+            if clip["wrap"] == 2 and duration > 0:
+                strip.repeat = 2.
+            bpy.context.scene.frame_end = max(bpy.context.scene.frame_end, math.ceil(strip.frame_end))
 
 
-def thumbnail(collection, meshes, filename):
-    scene = bpy.context.scene
-    state = [obj.hide_render for obj in meshes]
-    for obj in meshes:
-        obj.hide_render = False
+def preview_objects(meshes):
+    return [obj for obj in meshes if not obj.hide_render] or meshes
+
+
+def preview_bounds(meshes):
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     coords = [
@@ -347,8 +598,17 @@ def thumbnail(collection, meshes, filename):
     ]
     minimum = Vector(tuple(min(co[i] for co in coords) for i in range(3)))
     maximum = Vector(tuple(max(co[i] for co in coords) for i in range(3)))
-    center = (minimum + maximum) / 2
-    radius = max((maximum - minimum).length, 0.05)
+    return (minimum + maximum) / 2, max((maximum - minimum).length, 0.05)
+
+
+def thumbnail(collection, meshes, filename):
+    scene = bpy.context.scene
+    previous_engine = scene.render.engine
+    meshes = preview_objects(meshes)
+    center, radius = preview_bounds(meshes)
+    state = [obj.hide_render for obj in meshes]
+    for obj in meshes:
+        obj.hide_render = False
     direction = Vector((4, -6, 3)).normalized()
     camera_data = bpy.data.cameras.new("Temporary Asset Preview")
     camera = bpy.data.objects.new(camera_data.name, camera_data)
@@ -378,7 +638,7 @@ def thumbnail(collection, meshes, filename):
     finally:
         bpy.data.objects.remove(camera, do_unlink=True)
         bpy.data.cameras.remove(camera_data)
-        scene.render.engine = "BLENDER_EEVEE_NEXT"
+        scene.render.engine = previous_engine
         scene.render.resolution_x = 1920
         scene.render.resolution_y = 1080
         scene.render.filepath = "//"
@@ -420,10 +680,17 @@ def fbx_signature(lib):
             item["bones"] = [(bone.name, bone.parent.name if bone.parent else None,
                               [list(row) for row in bone.matrix_local]) for bone in obj.data.bones]
         objects.append(item)
-    actions = [(action.name, [
-        (curve.data_path, curve.array_index, [(list(key.co), key.interpolation,
-          list(key.handle_left), list(key.handle_right)) for key in curve.keyframe_points])
-        for curve in action.fcurves]) for action in bpy.data.actions]
+    actions = []
+    for action in bpy.data.actions:
+        channels = []
+        for handle, curves in action_channels(action):
+            keys = [
+                (curve.data_path, curve.array_index, [(list(key.co), key.interpolation,
+                  list(key.handle_left), list(key.handle_right)) for key in curve.keyframe_points])
+                for curve in curves
+            ]
+            channels.append((handle, keys))
+        actions.append((action.name, channels))
     return data_hash({"objects": objects, "actions": actions})
 
 
@@ -495,6 +762,61 @@ def import_package_fbx(spec, stage, lib):
     return meshes, images
 
 
+def activation_switch():
+    group = bpy.data.node_groups.new("Unity Visual Activation", "GeometryNodeTree")
+    group.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    group.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    active = group.interface.new_socket(name="Active", in_out="INPUT", socket_type="NodeSocketBool")
+    inputs = group.nodes.new("NodeGroupInput")
+    outputs = group.nodes.new("NodeGroupOutput")
+    switch = group.nodes.new("GeometryNodeSwitch")
+    switch.input_type = "GEOMETRY"
+    group.links.new(inputs.outputs["Geometry"], switch.inputs["True"])
+    group.links.new(inputs.outputs["Active"], switch.inputs["Switch"])
+    group.links.new(switch.outputs["Output"], outputs.inputs["Geometry"])
+    return group, active.identifier
+
+
+def visual_activation_drivers(spec, nodes, render_objects):
+    animated = {b["node"] for clip in spec["actions"] for b in clip["curves"]
+                if b["path"] == "activation"}
+    if not animated:
+        return
+    for uid in animated:
+        nodes[uid]["unity_active_self"] = float(nodes[uid]["unity_active_self"])
+    group, socket = activation_switch()
+    for obj, renderer in render_objects:
+        chain = []
+        parent = obj.parent
+        while parent:
+            chain.append(parent)
+            parent = parent.parent
+        dynamic = [n for n in chain if n["unity_id"] in animated]
+        if not dynamic:
+            continue
+        mod = obj.modifiers.new("Unity Visual Activation", "NODES")
+        mod.node_group = group
+        mod[socket] = bool(renderer["enabled"])
+        obj["unity_activation_switch"] = True
+        if not renderer["component_enabled"] or any(
+                not n["unity_active_self"] for n in chain if n["unity_id"] not in animated):
+            continue
+        for prop in ("hide_render", f'modifiers["{mod.name}"]["{socket}"]'):
+            curve = obj.driver_add(prop)
+            driver = curve.driver
+            driver.type = "SCRIPTED"
+            names = []
+            for i, node in enumerate(dynamic):
+                variable = driver.variables.new()
+                variable.name = f"a{i}"
+                variable.type = "SINGLE_PROP"
+                variable.targets[0].id = node
+                variable.targets[0].data_path = '["unity_active_self"]'
+                names.append(variable.name)
+            expression = "min(1," + ",".join(names) + ")"
+            driver.expression = ("1-" if prop == "hide_render" else "") + expression
+
+
 def build_native_meshes(spec, lib, materials):
     nodes = {}
     render_objects = []
@@ -502,6 +824,8 @@ def build_native_meshes(spec, lib, materials):
         uid, name = node["id"], node["name"]
         empty = tag(bpy.data.objects.new(named(name, uid), None), uid, name)
         empty["unity_game_object"] = node["game_object"]
+        empty["unity_active_self"] = node["active_self"]
+        empty["unity_active_hierarchy"] = node["active"]
         empty.empty_display_size = 0.075
         empty.empty_display_type = "PLAIN_AXES"
         lib.objects.link(empty)
@@ -519,6 +843,10 @@ def build_native_meshes(spec, lib, materials):
             mesh = create_mesh(spec["meshes"][renderer["mesh"]])
             obj = tag(bpy.data.objects.new(mesh.name, mesh), renderer["id"], mesh["unity_name"])
             obj["unity_role"] = "renderer"
+            obj["unity_renderer_enabled"] = renderer["component_enabled"]
+            if renderer.get("morph_only"):
+                obj["unity_morph_only"] = True
+            create_shapes(obj, renderer, spec["meshes"][renderer["mesh"]])
             obj.parent = empty
             lib.objects.link(obj)
             obj.hide_render = not renderer["enabled"]
@@ -530,7 +858,9 @@ def build_native_meshes(spec, lib, materials):
     for obj, renderer in render_objects:
         if renderer["skin"]:
             create_skin(lib, renderer, obj, nodes)
-    actions_for_nodes(spec, nodes)
+    visual_activation_drivers(spec, nodes, render_objects)
+    actions_for_nodes(spec, nodes, {renderer["id"]: obj for obj, renderer in render_objects})
+    bpy.context.scene.frame_set(1)
     return [obj for obj, _ in render_objects]
 
 
@@ -558,8 +888,13 @@ def build(spec, staging, destination, catalog, strategy):
         meshes = build_native_meshes(spec, lib, materials)
     if any(item.get("approximation") for item in spec["materials"].values()):
         lib.asset_data.tags.new("Approximate material")
+    if spec.get("preview_reasons"):
+        lib.asset_data.tags.new("Source feature preview")
+        lib["unity_preview_reasons"] = encode(spec["preview_reasons"])
     lib["unity_source"] = encode(entry["source"])
     lib["unity_source_graph"] = encode({"dependencies": spec["dependencies"], "edges": spec["edges"]})
+    if spec.get("effects"):
+        lib["unity_effects"] = encode(spec["effects"])
     activate(meshes[0])
 
     if strategy == "pack-all-v1":
@@ -571,10 +906,20 @@ def build(spec, staging, destination, catalog, strategy):
         raise Hold(f"Unknown approved build recipe {strategy}")
     for image in set(images.values()):
         # Avoid keeping staging paths in packed libraries.
-        image.filepath = "//" + safe_name(image.name) + ".png"
+        image.filepath = "//" + safe_name(image.name) + Path(image.filepath).suffix
 
     preview = destination.with_suffix(".png")
     thumbnail(lib, meshes, preview)
+    if not spec.get("fbx"):
+        by_id = {r["id"]: r for n in spec["nodes"] for r in n["renderers"]}
+        for obj in meshes:
+            r = by_id[obj["unity_id"]]
+            # Static non-deforming renderers need no evaluated geometry while hidden.
+            # Leave animation-driven switches and skin/morph evaluation alone.
+            if not (r["skin"] or r.get("line") or obj.data.shape_keys or obj.get("unity_activation_switch")):
+                obj.hide_viewport = not r["enabled"]
+                obj["unity_static_viewport_visibility"] = True
+        bpy.context.view_layer.update()
     bpy.ops.wm.save_as_mainfile(filepath=str(destination), compress=True)
     return preview
 
@@ -626,6 +971,26 @@ def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_m
           and close_flat(tint.inputs[2].default_value, tint_value), f"Source {label.lower()} texture or tint is disconnected")
 
 
+def verify_opacity(material, shader, spec):
+    nodes = material.node_tree.nodes
+    mask = nodes["Unity Alpha Cutout"]
+    below = nodes["Below Source Alpha Cutoff"]
+    check(material.surface_render_method == "DITHERED" and mask.operation == "SUBTRACT"
+          and mask.inputs[0].default_value == 1 and mask.inputs[1].links[0].from_socket == below.outputs[0]
+          and shader.inputs["Alpha"].links[0].from_socket == mask.outputs[0],
+          "Source alpha cutout output is disconnected")
+    check(below.operation == "LESS_THAN" and close_flat([below.inputs[1].default_value], [spec["cutoff"]]),
+          "Source opacity cutoff changed")
+    if spec["texture_alpha"]:
+        combine = nodes["Source Texture Alpha Times Tint"]
+        check(combine.operation == "MULTIPLY" and close_flat([combine.inputs[1].default_value], [spec["tint_alpha"]])
+              and combine.inputs[0].links[0].from_socket == nodes["Source Base Texture"].outputs["Alpha"]
+              and below.inputs[0].links[0].from_socket == combine.outputs[0], "Source texture or tint alpha changed")
+    else:
+        check(not below.inputs[0].is_linked and close_flat([below.inputs[0].default_value], [spec["tint_alpha"]]),
+              "Source tint-only alpha changed")
+
+
 def verify_surface_inputs(nodes, shader, spec, images, uv_map):
     normal = spec.get("normal")
     if normal:
@@ -671,7 +1036,8 @@ def verify_surface_inputs(nodes, shader, spec, images, uv_map):
 
 def material_checks(materials):
     labels = {"emission": "emission_mapping", "normal": "normal_mapping",
-              "metallic_map": "metallic_red_channel", "smoothness_map": "smoothness_alpha_channel"}
+              "metallic_map": "metallic_red_channel", "smoothness_map": "smoothness_alpha_channel",
+              "opacity": "opacity_mapping", "retained_textures": "unmapped_source_textures"}
     return [check for key, check in labels.items() if any(mat.get(key) for mat in materials.values())]
 
 
@@ -704,6 +1070,13 @@ def verify_material(material, spec, images):
         else:
             check(not socket.is_linked and close_flat(socket.default_value, tint), "Source emission color changed")
     verify_surface_inputs(nodes, shader, spec, images, uv_map)
+    if spec.get("opacity"):
+        verify_opacity(material, shader, spec["opacity"])
+    for slot, binding in spec.get("retained_textures", {}).items():
+        extra = verify_texture(nodes, f"Unmapped {slot}", binding, images, uv_map)
+        check(not any(output.is_linked for output in extra.outputs),
+              f"Unmapped source texture {slot!r} must not imply a verified shader connection")
+
 
 
 def verify_skin(obj, source, nodes, depsgraph):
@@ -714,8 +1087,11 @@ def verify_skin(obj, source, nodes, depsgraph):
     rig = modifier.object
     check(rig.parent == obj.parent and rig["unity_id"] == source["id"], "Skin is bound to a different renderer")
     bones = {bone["unity_transform"]: bone for bone in rig.data.bones}
-    check(set(bones) == set(spec["bones"]), "Unity bone bindings changed")
+    check(len(rig.data.bones) == len(spec["bones"]) and set(bones) == set(spec["bones"]),
+          "Unity bone count or bindings changed")
     deform = []
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh_inverse = evaluated.matrix_world.inverted()
     for uid, bind in zip(spec["bones"], spec["bind"], strict=True):
         bone = bones[uid]
         check(close_flat(bone.matrix_local, translated_bind(bind)), "Original bind pose matrix changed")
@@ -728,93 +1104,256 @@ def verify_skin(obj, source, nodes, depsgraph):
         check(link.target == nodes[uid] and link.target_space == link.owner_space == "WORLD",
               "Skin does not follow the source Transform")
         bone_world = nodes[uid].evaluated_get(depsgraph).matrix_world
-        mesh_inverse = obj.evaluated_get(depsgraph).matrix_world.inverted()
         deform.append(mesh_inverse @ bone_world @ UNITY_TO_BLEND @ Matrix(bind) @ UNITY_TO_BLEND)
     group_bones = {obj.vertex_groups[bones[uid].name].index: index for index, uid in enumerate(spec["bones"])}
-    evaluated = obj.evaluated_get(depsgraph)
-    for vertex, wanted, actual in zip(obj.data.vertices, spec["weights"], evaluated.data.vertices, strict=True):
+    coordinates = shape_coordinates(obj, depsgraph) if obj.data.shape_keys else [v.co for v in obj.data.vertices]
+    for vertex, point, wanted, actual in zip(
+        obj.data.vertices, coordinates, spec["weights"], evaluated.data.vertices, strict=True
+    ):
         groups = sorted([[group_bones[item.group], item.weight] for item in vertex.groups])
         check(close_flat(groups, sorted(wanted)), "Source skin weights changed")
-        expected = sum((deform[index] @ vertex.co * weight for index, weight in wanted), Vector())
+        expected = sum((deform[index] @ point * weight for index, weight in wanted), Vector())
         # Blender normalizes the total influence when the Unity storage is quantized.
         expected /= sum(weight for _, weight in wanted)
-        check(close_flat(actual.co, expected, tol=0.00015), "Skin does not deform according to the source binding")
+        check(close_flat(actual.co, expected, tol=0.00015),
+              f"Skin vertex {vertex.index} at frame {bpy.context.scene.frame_current_final}: "
+              f"expected {tuple(expected)}, got {tuple(actual.co)}")
 
 
-def hermite(left, right, seconds, component):
-    t0, v0, _, out_slope = left
-    t1, v1, in_slope, _ = right
-    delta = t1 - t0
-    s = (seconds - t0) / delta
-    h00 = 2 * s**3 - 3 * s**2 + 1
-    h10 = s**3 - 2 * s**2 + s
-    h01 = -2 * s**3 + 3 * s**2
-    h11 = s**3 - s**2
-    return h00 * v0[component] + h01 * v1[component] + delta * (h10 * out_slope[component] + h11 * in_slope[component])
+def verify_preview_center(objects):
+    meshes = [obj for obj in objects if obj.type == "MESH" and obj.data.polygons]
+    selected = preview_objects(meshes)
+    # An initially invisible asset can have a presentation thumbnail of its source mesh.
+    # Temporarily enable static viewport geometry for the bounds calculation only.
+    hidden = [obj for obj in selected if obj.get("unity_static_viewport_visibility") and obj.hide_viewport]
+    try:
+        for obj in hidden:
+            obj.hide_viewport = False
+        center, _ = preview_bounds(selected)
+    finally:
+        for obj in hidden:
+            obj.hide_viewport = True
+        bpy.context.view_layer.update()
+    views = [area.spaces.active.region_3d.view_location for screen in bpy.data.screens
+             for area in screen.areas if area.type == "VIEW_3D"]
+    check(views and all(close_flat(view, center) for view in views),
+          f"Saved preview center differs from visible geometry center {tuple(center)}")
 
 
-def curve_sample(keys, seconds):
-    for left, right in zip(keys, keys[1:]):
-        if left[0] <= seconds <= right[0]:
-            return [hermite(left, right, seconds, component) for component in AXES]
-    return axes(keys[0 if seconds < keys[0][0] else -1][1])
+def shape_values(frames, weight):
+    weights = [item["weight"] for item in frames]
+    if len(weights) == 1:
+        return [weight / weights[0]]
+    if not 0 <= weight <= weights[-1]:
+        raise Hold(f"Blend shape weight {weight:g} is outside the authored in-between range 0–{weights[-1]:g}")
+    result = [0.] * len(weights)
+    lower = 0.
+    for index, upper in enumerate(weights):
+        if weight <= upper:
+            fraction = (weight - lower) / (upper - lower)
+            result[index] = fraction
+            if index:
+                result[index - 1] = 1 - fraction
+            return result
+        lower = upper
+    return result
 
 
-def verify_actions(expected, nodes, skins):
-    actions = {(action["unity_id"], action["unity_target"]): action for action in bpy.data.actions}
-    check(len(actions) == len({(clip["id"], binding["node"]) for clip in expected for binding in clip["curves"]}),
-          "Incorrect number of action-to-Transform bindings")
+def verify_shape_data(obj, mesh):
+    channels = mesh["blend_shapes"]
+    basis, labels = shape_label_sets(channels)
+    shapes = obj.data.shape_keys
+    check(shapes and list(shapes.key_blocks.keys()) == [basis, *(name for names in labels for name in names)],
+          "Blend shape channel or in-between names changed")
+    check(close_flat([point.co for point in shapes.reference_key.data], [axes(co) for co in mesh["vertices"]]),
+          "Blend shape basis differs from source mesh")
+    for channel, names in zip(channels, labels, strict=True):
+        for index, (frame, name) in enumerate(zip(channel["frames"], names, strict=True)):
+            deltas = {delta[0]: delta[1:] for delta in frame["deltas"]}
+            for vertex, point in enumerate(shapes.key_blocks[name].data):
+                source = Vector(axes(mesh["vertices"][vertex]))
+                if vertex in deltas:
+                    source += Vector(axes(deltas[vertex][0]))
+                check(close_flat(point.co, source),
+                      f"Blend shape {name!r}, vertex {vertex}: expected {tuple(source)}, got {tuple(point.co)}")
+            for vector, field, component in (("Normal", "normal", 1), ("Tangent", "tangent", 2)):
+                if frame[field]:
+                    attribute = obj.data.attributes.get(shape_attribute(channel, index, vector))
+                    check(attribute and all(close_flat(datum.vector, axes(deltas[vertex][component]) if vertex in deltas
+                                                       else (0., 0., 0.)) for vertex, datum in enumerate(attribute.data)),
+                          f"Blend shape {name!r} {field} deltas changed")
+
+
+def verify_shape_controls(obj, mesh, weights, depsgraph, label):
+    data = obj.data.shape_keys.evaluated_get(depsgraph)
+    channels = mesh["blend_shapes"]
+    _, labels = shape_label_sets(channels)
+    expected = [Vector(axes(co)) for co in mesh["vertices"]]
+    for channel, weight, names in zip(channels, weights, labels, strict=True):
+        control = shape_property(channel["hash"])
+        check(close_flat((data[control],), (weight,), tol=0.00015),
+              f"{label}, blend shape {channel['name']!r}: expected weight {weight:g}, got {data[control]:g}")
+        factors = shape_values(channel["frames"], weight)
+        for factor, frame, name in zip(factors, channel["frames"], names, strict=True):
+            actual = data.key_blocks[name].value
+            check(close_flat((actual,), (factor,), tol=0.00015),
+                  f"{label}, blend shape {name!r}: expected factor {factor:g}, got {actual:g}")
+            if factor:
+                for vertex, delta, _, _ in frame["deltas"]:
+                    expected[vertex] += Vector(axes(delta)) * factor
+    actual = shape_coordinates(obj, depsgraph)
+    check(close_flat(actual, expected, tol=0.00015), f"{label}: evaluated blend shape positions changed")
+    return expected
+
+
+def action_evidence(clip, dependencies):
+    source = dependencies[clip["id"]]
+    return f"{source['file']} PathID {source['path_id']} clip {clip['name']!r}"
+
+
+def verify_actions(expected, nodes, renders, skins, morph_meshes, dependencies):
+    rest_active = {uid: bool(node["unity_active_self"]) for uid, node in nodes.items()}
+    matched = set()
     for clip in expected:
-        clip_id = clip["id"]
-        for binding in clip["curves"]:
-            target = binding["node"]
-            action = actions[clip_id, target]
-            owner = nodes[target]
-            check(action.use_fake_user and action["unity_wrap_mode"] == clip["wrap"]
-                  and any(strip.action == action for track in owner.animation_data.nla_tracks for strip in track.strips),
-                  "Action is not stashed on its original Transform")
-            for axis, component in enumerate(AXES):
-                curve = action.fcurves.find(binding["path"], index=axis)
-                keys = binding["keys"]
-                check(curve and len(curve.keyframe_points) == len(keys), "Action keyframes changed")
-                check(any(m.type == "CYCLES" for m in curve.modifiers) == (clip["wrap"] == 2), "Action cycle changed")
-                for key, (time, value, _, _) in zip(curve.keyframe_points, keys, strict=True):
-                    check(close_flat(key.co, (time * FPS + 1, value[component])), "Action key timing or value changed")
-                for left, right in zip(keys, keys[1:]):
-                    t0, t1 = left[0], right[0]
-                    for fraction in (0.25, 0.5, 0.75):
-                        time = t0 + fraction * (t1 - t0)
-                        actual = curve.evaluate(time * FPS + 1)
-                        check(close_flat((actual,), (hermite(left, right, time, component),), tol=0.00015),
-                              "Action interpolation differs from source")
-        # Exercise the published NLA binding through Blender's dependency graph.
-        duration = max(curve["keys"][-1][0] for curve in clip["curves"])
-        if duration <= 0:
-            continue
+        duration = action_duration(clip)
+        label = action_evidence(clip, dependencies)
+        strips = []
+        for owner, bindings in action_targets(clip, nodes, renders).items():
+            stashed = [(track, strip) for track in owner.animation_data.nla_tracks for strip in track.strips
+                       if strip.action.get("unity_id") == clip["id"] and strip.action["unity_animation_owner"] == clip["owner"]]
+            check(len(stashed) == 1, f"{label}: Action is not stashed on {owner.name}")
+            track, strip = stashed[0]
+            action = strip.action
+            check(action.use_fake_user and action["unity_wrap_mode"] == clip["wrap"] and strip.mute and not track.mute,
+                  f"{label}: Action settings changed on {owner.name}")
+            looping = clip["wrap"] == 2 and duration > 0
+            check(strip.repeat == (2. if looping else 1.), f"{label}: NLA repeat count changed")
+            slot = getattr(strip, "action_slot", None)
+            curves = dict(action_channels(action)).get(slot.handle if slot else None)
+            check(curves is not None, f"{label}: Action slot is not bound to {owner.name}")
+            strips.append(strip)
+            matched.add(action)
+            for binding in bindings:
+                for path, axis, keys in action_scalar_curves(binding):
+                    curve = curves.find(path, index=axis)
+                    check(curve and len(curve.keyframe_points) == len(keys), f"{label}: {path}[{axis}] keyframes changed")
+                    check(any(m.type == "CYCLES" for m in curve.modifiers) == (looping and len(keys) > 1),
+                          f"{label}: {path}[{axis}] cycle changed")
+                    for key, (time, value, _, _, interpolation, _) in zip(curve.keyframe_points, keys, strict=True):
+                        frame = time * FPS + 1
+                        actual = curve.evaluate(frame)
+                        check(close_flat((key.co[0], actual), (frame, value)) and key.interpolation == interpolation,
+                              f"{label} frame {frame:g}: {path}[{axis}] expected {value:g}, got {actual:g}")
+                    for left, right in zip(keys, keys[1:]):
+                        for fraction in (0.25, 0.5, 0.75):
+                            seconds = left[0] + fraction * (right[0] - left[0])
+                            frame = seconds * FPS + 1
+                            actual = curve.evaluate(frame)
+                            wanted = channel_sample(keys, seconds)
+                            check(close_flat((actual,), (wanted,), tol=0.00015),
+                                  f"{label} frame {frame:g}: {path}[{axis}] expected {wanted:g}, got {actual:g}")
         scene = bpy.context.scene
-        tracks = [
-            track for node in {curve["node"] for curve in clip["curves"]}
-            for track in nodes[node].animation_data.nla_tracks
-            if any(strip.action["unity_id"] == clip_id for strip in track.strips)
-        ]
-        seconds = duration * 0.38
-        sample = seconds * FPS + 1
-        try:
-            for track in tracks:
-                track.mute = False
-            scene.frame_set(int(sample), subframe=sample - int(sample))
+
+        def verify_sample(play_time, source_time):
+            frame = play_time * FPS + 1
+            scene.frame_set(int(frame), subframe=frame - int(frame))
             depsgraph = bpy.context.evaluated_depsgraph_get()
+            sampled_shapes = {}
             for binding in clip["curves"]:
+                curves = list(action_scalar_curves(binding))
+                wanted = [channel_sample(keys, source_time) for _, _, keys in curves]
+                if "renderer" in binding:
+                    sampled_shapes[binding["renderer"], binding["shape"]] = wanted[0]
+                    continue
                 owner = nodes[binding["node"]].evaluated_get(depsgraph)
-                observed = getattr(owner, binding["path"])
-                check(close_flat(observed, curve_sample(binding["keys"], seconds), tol=0.00015),
-                      "Blender NLA playback does not drive the source Transform")
+                prop = binding["path"]
+                if prop == "activation":
+                    check(close_flat((owner["unity_active_self"],), wanted),
+                          f"{label} frame {frame:g}: GameObject {owner.name} activation differs")
+                    continue
+                actual = getattr(owner, prop)
+                if prop.startswith("rotation"):
+                    mode = binding["rotation_order"] if prop == "rotation_euler" else "QUATERNION"
+                    check(owner.rotation_mode == mode,
+                          f"{label} frame {frame:g}: expected rotation mode {mode}, got {owner.rotation_mode}")
+                check(close_flat(actual, wanted, tol=0.00015),
+                      f"{label} frame {frame:g} target {owner.name!r} {prop}: expected {wanted}, got {tuple(actual)}")
+            if any(b["path"] == "activation" for b in clip["curves"]):
+                animated = {b["node"]: channel_sample(b["channels"][0], source_time)
+                            for b in clip["curves"] if b["path"] == "activation"}
+                for obj in renders.values():
+                    parent = obj.parent
+                    active = bool(obj["unity_renderer_enabled"])
+                    while parent:
+                        uid = parent["unity_id"]
+                        active = active and bool(animated.get(uid, rest_active[uid]))
+                        parent = parent.parent
+                    evaluated = obj.evaluated_get(depsgraph)
+                    check(evaluated.hide_render == (not active),
+                          f"{label} frame {frame:g}: renderer {obj.name} expected visible={active}")
+                    if obj.get("unity_activation_switch"):
+                        expected_vertices = len(obj.data.vertices) if active else 0
+                        expected_faces = len(obj.data.polygons) if active else 0
+                        check(len(evaluated.data.vertices) == expected_vertices
+                              and len(evaluated.data.polygons) == expected_faces,
+                              f"{label} frame {frame:g}: viewport geometry {obj.name} expected visible={active}")
+                        if active:
+                            check(close_flat([v.co for v in evaluated.data.vertices],
+                                             [v.co for v in obj.data.vertices]),
+                                  f"{label} frame {frame:g}: viewport geometry {obj.name} vertices changed")
+            for obj, renderer, mesh in morph_meshes:
+                weights = [sampled_shapes.get((renderer["id"], channel["hash"]), starting)
+                           for channel, starting in zip(mesh["blend_shapes"], renderer["blend_weights"], strict=True)]
+                wanted = verify_shape_controls(obj, mesh, weights, depsgraph, f"{label} frame {frame:g}")
+                if not renderer["skin"]:
+                    actual = [vertex.co for vertex in obj.evaluated_get(depsgraph).data.vertices]
+                    check(close_flat(actual, wanted, tol=0.00015), f"{label} frame {frame:g}: morph vertices changed")
             for obj, renderer in skins:
                 verify_skin(obj, renderer, nodes, depsgraph)
+
+        try:
+            for strip in strips:
+                strip.mute = False
+            if looping:
+                for strip in strips:
+                    strip.repeat = 1.
+            sample_times = {0., duration / 2, duration}
+            for binding in clip["curves"]:
+                if binding["path"] == "activation":
+                    sample_times.update((duration / 4, duration * .75))
+                    times = [key[0] for _, _, keys in action_scalar_curves(binding) for key in keys]
+                    sample_times.update(times)
+                    sample_times.update((a + b) / 2 for a, b in zip(times, times[1:]))
+            for seconds in sorted(sample_times):
+                verify_sample(seconds, seconds)
+            if looping:
+                for strip in strips:
+                    strip.repeat = 2.
+                verify_sample(duration * 1.25, duration * .25)
         finally:
-            for track in tracks:
-                track.mute = True
+            for strip in strips:
+                strip.mute = True
             scene.frame_set(1)
+    check(matched == {action for action in bpy.data.actions if action.get("unity_role") != "rest_action"},
+          "Incorrect number of Unity Actions")
+
+
+
+def verify_line(obj, source):
+    line = source["line"]
+    vertices = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    check(len(vertices) == 4, "LineRenderer ribbon vertex count differs")
+    ends = [(vertices[0], vertices[3]), (vertices[1], vertices[2])]
+    world_centerline = [obj.parent.matrix_world @ Vector(axes(point)) for point in line["positions"]]
+    check(close_flat([(left + right) / 2 for left, right in ends], world_centerline),
+          "LineRenderer world centerline differs from source points")
+    check(close_flat([(right - left).length for left, right in ends], [line["width"]] * 2),
+          "LineRenderer world width differs from source width")
+    colors = obj.data.color_attributes.get("UnityColor")
+    check(colors is not None and close_flat([value.color for value in colors.data], [line["color"]] * 4),
+          "LineRenderer vertex color differs from source gradient")
+    check(obj.hide_render == (not source["enabled"]) and obj.animation_data is None,
+          "LineRenderer initial visibility or static lifetime differs from source")
 
 
 def validate(spec, destination, catalog):
@@ -825,6 +1364,11 @@ def validate(spec, destination, catalog):
           "Asset Browser catalog or preview missing")
     check(lib["unity_source"] == encode(entry["source"]) and lib["unity_source_graph"] ==
           encode({"dependencies": spec["dependencies"], "edges": spec["edges"]}), "Source graph changed")
+    if spec.get("preview_reasons"):
+        check(lib.get("unity_preview_reasons") == encode(spec["preview_reasons"]), "Preview reasons changed")
+    if spec.get("effects"):
+        check(lib.get("unity_effects") == encode(spec["effects"]), "Source effect properties changed")
+    verify_preview_center(lib.objects)
     if spec.get("fbx"):
         check(fbx_signature(lib) == spec["fbx_signature"], "FBX geometry, transform, rig or actions changed during packaging")
         check(lib["fbx_material_slots"] == encode(spec["material_bindings"]), "Source FBX material slot evidence changed")
@@ -835,7 +1379,8 @@ def validate(spec, destination, catalog):
             uid = material.get("unity_id")
             if uid in spec["materials"]:
                 verify_material(material, spec["materials"][uid], spec["images"])
-        checks = ["asset_catalog", "preview", "source_graph", "fbx_import_preservation", "material_slot_order", "packed_images"]
+        checks = ["asset_catalog", "preview", "preview_center", "source_graph",
+                  "fbx_import_preservation", "material_slot_order", "packed_images"]
         checks.extend(material_checks(spec["materials"]))
         return checks
     nodes = {obj["unity_id"]: obj for obj in lib.objects if obj.get("unity_game_object")}
@@ -843,18 +1388,42 @@ def validate(spec, destination, catalog):
     check(len(nodes) == len(spec["nodes"]) and len(renders) == sum(len(n["renderers"]) for n in spec["nodes"]),
           "Source node or renderer count changed")
     bpy.context.view_layer.update()
+    # Verify the saved visibility before enabling hidden static geometry for matrix QA.
+    # Blender does not evaluate the world/local matrices of disabled viewport objects.
+    static_hidden = []
+    for node in spec["nodes"]:
+        for renderer in node["renderers"]:
+            obj = renders[renderer["id"]]
+            mesh = spec["meshes"][renderer["mesh"]]
+            if not (renderer["skin"] or renderer.get("line") or mesh["blend_shapes"] or obj.get("unity_activation_switch")):
+                check(obj.get("unity_static_viewport_visibility") and obj.hide_viewport == (not renderer["enabled"])
+                      and obj.visible_get() == renderer["enabled"],
+                      "Static renderer viewport visibility differs from Unity")
+                if obj.hide_viewport:
+                    static_hidden.append(obj)
+                    obj.hide_viewport = False
+    bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     skins = []
+    morph_meshes = []
     for node in spec["nodes"]:
         carrier = nodes[node["id"]]
         check(carrier.parent == nodes.get(node["parent"]) and close_flat(carrier.matrix_local, transform(node)),
               "Transform, pivot or parent differs from Unity")
+        check(carrier.get("unity_active_self") == node["active_self"]
+              and carrier.get("unity_active_hierarchy") == node["active"]
+              and node["active"] == (node["active_self"] and
+                  (bool(carrier.parent["unity_active_hierarchy"]) if carrier.parent else True)),
+              "GameObject activation or inherited activation differs from Unity")
         for renderer in node["renderers"]:
             obj = renders[renderer["id"]]
             data = obj.data
             mesh = spec["meshes"][renderer["mesh"]]
             check(obj.parent == carrier and close_flat(obj.matrix_local, Matrix.Identity(4))
                   and obj.hide_render != renderer["enabled"], "Mesh pivot or visibility differs from Unity")
+            check(obj.get("unity_renderer_enabled") == renderer["component_enabled"]
+                  and renderer["enabled"] == (renderer["component_enabled"] and node["active"]),
+                  "Renderer component or inherited visibility differs from Unity")
             check(data["unity_id"] == mesh["id"] and close_flat([v.co for v in data.vertices], [axes(v) for v in mesh["vertices"]])
                   and [list(poly.vertices)[::-1] for poly in data.polygons] == mesh["faces"], "Source mesh topology changed")
             check([poly.material_index for poly in data.polygons] == mesh["slots"] and
@@ -876,20 +1445,58 @@ def validate(spec, destination, catalog):
                                  [axes(t) for t in mesh["tangents"]]) and
                       close_flat([item.value for item in data.attributes["UnityTangentSign"].data],
                                  [-t[3] for t in mesh["tangents"]]), "Source tangents changed")
+            if renderer.get("line"):
+                verify_line(obj, renderer)
+            if mesh.get("blend_shapes"):
+                verify_shape_data(obj, mesh)
+                source = spec["dependencies"][mesh["id"]]
+                verify_shape_controls(obj, mesh, renderer["blend_weights"], depsgraph,
+                                      f"{source['file']} PathID {source['path_id']} at rest")
+                morph_meshes.append((obj, renderer, mesh))
+            if renderer.get("morph_only"):
+                check(obj.get("unity_morph_only") and not renderer["skin"]
+                      and not any(m.type == "ARMATURE" for m in obj.modifiers)
+                      and not obj.vertex_groups,
+                      "Bone-free source morph renderer must not gain an armature or weights")
             if renderer["skin"]:
                 verify_skin(obj, renderer, nodes, depsgraph)
                 skins.append((obj, renderer))
     materials = {material["unity_id"]: material for material in bpy.data.materials if "unity_id" in material}
     for uid, material in spec["materials"].items():
         verify_material(materials[uid], material, spec["images"])
-    verify_actions(spec["actions"], nodes, skins)
-    checks = ["asset_catalog", "preview", "source_graph", "geometry", "uv_layers",
-              "material_mappings", "packed_images", "unity_transforms"]
+    verify_actions(spec["actions"], nodes, renders, skins, morph_meshes, spec["dependencies"])
+    checks = ["asset_catalog", "preview", "preview_center", "source_graph", "geometry", "uv_layers",
+              "material_mappings", "packed_images", "unity_transforms", "source_activation_state"]
     checks.extend(material_checks(spec["materials"]))
+    if any(obj.get("unity_static_viewport_visibility") for obj in renders.values()):
+        checks.append("static_viewport_visibility")
+    if any(renderer.get("line") for node in spec["nodes"] for renderer in node["renderers"]):
+        checks.extend(("line_width", "line_centerline", "line_color", "line_initial_visibility", "source_effect_properties"))
+    if any(r.get("morph_only") for node in spec["nodes"] for r in node["renderers"]):
+        checks.append("morph_only_renderer")
     if spec["features"]["skin"]:
         checks.extend(("bind_pose", "skin_weights", "source_skin_deformation"))
-    if spec["features"]["legacy_animation"]:
+    if spec["actions"]:
         checks.extend(("action_binding", "action_keyframes", "curve_interpolation", "action_playback"))
+    if any(b["path"] == "activation" for clip in spec["actions"] for b in clip["curves"]):
+        checks.extend(("activation_playback", "activation_viewport_geometry"))
+    if spec["features"].get("packed_animation"):
+        checks.append("packed_clip_binding")
+    if any(c.get("encoding") != "packed" and any(b["path"] == "rotation_quaternion" for b in c["curves"])
+           for c in spec["actions"]):
+        checks.append("legacy_quaternion_playback")
+    if any(key[5] for clip in spec["actions"] for binding in clip["curves"]
+           for channel in binding.get("channels", []) for key in channel):
+        checks.append("streamed_polynomial_endpoints")
+    if any(clip["wrap"] == 2 and action_duration(clip) > 0 for clip in spec["actions"]):
+        checks.append("action_loop")
+    if morph_meshes:
+        checks.append("blend_shape_deltas")
+    if any("renderer" in binding for clip in spec["actions"] for binding in clip["curves"]):
+        checks.append("blend_shape_playback")
+    for obj in static_hidden:
+        obj.hide_viewport = True
+    bpy.context.view_layer.update()
     return checks
 
 

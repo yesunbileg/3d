@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__
 from .analyzer import analyze
 from .common import CATEGORIES, Hold, artifact, contained_path, data_hash, dump, encode, error_text, file_hash, read, safe_name
-from .isolation import PROJECT, TOOL_DIR, worker
+from .isolation import PROJECT, TOOL_DIR, blender_executable, worker
 from .learning import Experience, METHODS, fingerprint, now
 
 
@@ -32,7 +32,7 @@ RECOVERY_MODEL = TOOL_DIR / "AssetStudioMod" / "AssetStudioModCLI"
 
 
 def toolchain():
-    blender = shutil.which("blender")
+    blender = blender_executable()
     if blender:
         result = subprocess.run([blender, "--version"], capture_output=True, text=True, timeout=15, check=True)
         blender_version = result.stdout.splitlines()[0].strip()
@@ -112,7 +112,7 @@ def install_outputs(entries, final, staging):
 
 def compile_assets(entries, stage, library, category_ids, experience, run_id, tools, rev, recipe, timeout, progress):
     queued = [entry for entry in entries if entry["status"] == "BUILD"]
-    blender = shutil.which("blender")
+    blender = blender_executable()
     if not blender:
         for entry in queued:
             entry.update(hold_entry(entry, "Blender executable is unavailable"))
@@ -148,7 +148,7 @@ def compile_assets(entries, stage, library, category_ids, experience, run_id, to
             [blender, "--background", "--threads", "2", "--factory-startup", "--disable-autoexec", "-noaudio",
              "--python-exit-code", "90", "--python", PROJECT / "gametoblend" / "blender_worker.py",
              "--", stage, request, result],
-            stage, log, timeout=timeout,
+            stage, log, extras=(blender.parent,), timeout=timeout,
         )
         try:
             results = {record["id"]: record for record in read(artifact(stage, result))}

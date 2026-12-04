@@ -9,7 +9,7 @@ import yaml
 from gametoblend.analyzer import analyze
 from gametoblend.common import Hold, file_hash
 from gametoblend.indexing import source_index
-from gametoblend.isolation import worker
+from gametoblend.isolation import blender_executable, worker
 from gametoblend.materials import plan_material
 from gametoblend.pipeline import run
 from gametoblend.unitypackage import PackArchive, parse_material_list, unity_yaml
@@ -79,8 +79,10 @@ pose.keyframe_insert('location', frame=12)
 bpy.ops.export_scene.fbx(filepath=__file__.replace('make_fbx.py', 'TrialScanner.fbx'),
                          add_leaf_bones=False, bake_anim_use_nla_strips=False, bake_anim_use_all_actions=False)
 """)
-    code = worker(["/usr/bin/blender", "-b", "--threads", "2", "--factory-startup", "--python-exit-code", "90",
-                   "--python", script], stage, stage / "fbx.log", timeout=50)
+    blender = blender_executable()
+    assert blender, "Blender is required for the FBX integration test"
+    code = worker([blender, "-b", "--threads", "2", "--factory-startup", "--python-exit-code", "90",
+                   "--python", script], stage, stage / "fbx.log", extras=(blender.parent,), timeout=50)
     assert code == 0, (stage / "fbx.log").read_text()
     return stage / "TrialScanner.fbx"
 

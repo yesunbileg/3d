@@ -11,6 +11,8 @@ from .pipeline import ADAPTERS, package_source_files
 
 
 ROUTES = (
+    (("particlesystemrenderer", "linerenderer", "trailrenderer"),
+     "effect_fidelity", "UnityPy", "Resolve effect materials and compare source timing, size, and color."),
     (("mecanim", "animator", "avatar", "clip ", "binding to a converted asset"),
      "animation_binding", "AssetStudioMod", "Compare Unity clip IDs, target bones and sampled playback in Blender."),
     (("shader", "unmapped textures", "source slots", "surface mode"),

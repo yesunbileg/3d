@@ -5,6 +5,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from .isolation import blender_executable
 from .pipeline import run
 
 
@@ -148,7 +149,18 @@ class Window(ttk.Frame):
         relative = entry.get("file") or entry.get("report")
         if relative:
             path = self.library / relative
-            self.open(["blender", "--disable-autoexec", path] if path.suffix == ".blend" else ["xdg-open", path])
+            if path.suffix == ".blend":
+                try:
+                    blender = blender_executable()
+                except RuntimeError as exc:
+                    messagebox.showerror("Unity → Blender", str(exc), parent=self.root)
+                    return
+                if not blender:
+                    messagebox.showerror("Unity → Blender", "Blender executable is unavailable", parent=self.root)
+                    return
+                self.open([blender, "--disable-autoexec", path])
+            else:
+                self.open(["xdg-open", path])
 
     def open(self, args):
         try:

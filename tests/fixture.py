@@ -228,7 +228,7 @@ def tone():
     return result.getvalue()
 
 
-def make_fixture(path, shader_name="Standard", *, packed_pbr=False):
+def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False, hidden_child=False, hdr=False, extra_maps=False, legacy_rotation=False):
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
     shader_tree = version_tree("Shader")
@@ -245,6 +245,22 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False):
     }
     clip.update(m_Name="Lift Signal", m_Legacy=True, m_SampleRate=30, m_WrapMode=1,
                 m_PositionCurves=[{"curve": curve, "path": "Stand/Slider"}])
+    if legacy_rotation:
+        # Unit source quaternions in Unity XYZW order; zero-slope Hermite samples.
+        def xyzw(x,y,z,w):
+            return dict(zip("xyzw", (x,y,z,w), strict=True))
+        q = math.sqrt(.5)
+        clip["m_RotationCurves"] = [{
+            "path": "Stand/Slider",
+            "curve": {"m_Curve": [
+                {"time": t, "value": xyzw(*rotation),
+                 "inSlope": xyzw(0,0,0,0), "outSlope": xyzw(0,0,0,0),
+                 "weightedMode": 0, "inWeight": xyzw(0,0,0,0), "outWeight": xyzw(0,0,0,0)}
+                for t, rotation in [(0., (0,0,0,1)), (.5, (0,q,0,q)), (1., (0,1,0,0))]
+            ], "m_PreInfinity": 2, "m_PostInfinity": 2, "m_RotationOrder": 4}
+        }]
+        if legacy_rotation == "sign_jump":
+            clip["m_RotationCurves"][0]["curve"]["m_Curve"][-1]["value"] = xyzw(0,-1,0,0)
     rtree = version_tree("MeshRenderer")
     renderer = filled(rtree, {"m_Enabled": True, "m_Materials": [ptr(41), ptr(42)]})
     common_render = {
@@ -257,7 +273,8 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False):
         "m_BitsPerSample": 16, "m_Length": 0.2,
         "m_Resource": {"m_Source": RES, "m_Offset": 0, "m_Size": len(payload)},
     }
-    colors = ((235, 146, 36, 255), (22, 58, 76, 255), (242, 220, 153, 255), (55, 146, 165, 255))
+    colors = ((235, 146, 36, 255), (22, 58, 76, 192 if cutout else 255),
+              (242, 220, 153, 255), (55, 146, 165, 128 if cutout else 255))
     pixels = bytes(v for y in range(32) for x in range(32) for v in colors[((x // 8 + 2 * (y // 8)) % 4)])
     texture_settings = {
         "m_FilterMode": 0, "m_Aniso": 1, "m_MipBias": 0,
@@ -309,6 +326,49 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False):
         }),
     }
     images = {100: ("Texture2D", texture)}
+    if extra_maps:
+        slots = objects[41][1]["m_SavedProperties"]["m_TexEnvs"]
+        slots.extend([
+            ("_BumpMap", {"m_Texture": ptr(102, 1), "m_Scale": vec(2, 3), "m_Offset": vec(.1, .2)}),
+            ("_CustomMask", {"m_Texture": ptr(103, 1), "m_Scale": vec(1, 1), "m_Offset": vec(0, 0)}),
+            ("_MissingAux", {"m_Texture": ptr(999, 1), "m_Scale": vec(1, 1), "m_Offset": vec(0, 0)}),
+        ])
+        for pid, label, rgba in [(102, "Panel Normal Payload", (128, 160, 255, 75)),
+                                 (103, "Panel Mask Payload", (24, 63, 108, 191))]:
+            data = bytes(rgba) * (32 * 32)
+            images[pid] = ("Texture2D", texture | {
+                "m_Name": label, "m_ColorSpace": 0, "image data": data,
+                "m_StreamData": {"offset": 0, "size": 0, "path": ""},
+            })
+    if hdr:
+        bottom = struct.pack("<4e", 1.25, 0.5, -0.25, 0.5) * (32 * 16)
+        top = struct.pack("<4e", 3, 0.125, 0.75, 1) * (32 * 16)
+        images[100] = ("Texture2D", texture | {
+            "m_ColorSpace": 0, "m_TextureFormat": 17, "m_CompleteImageSize": len(bottom + top),
+            "image data": bottom + top, "m_StreamData": {"offset": 0, "size": 0, "path": ""},
+        })
+    if cutout:
+        panel = objects[41][1]
+        panel["m_CustomRenderQueue"] = 2450
+        panel["m_ValidKeywords"] = ["_ALPHATEST_ON"]
+        properties = panel["m_SavedProperties"]
+        properties["m_Floats"] += [("_Mode", 1), ("_Cutoff", 0.4), ("_SrcBlend", 1),
+                                   ("_DstBlend", 0), ("_ZWrite", 1)]
+        properties["m_Colors"][0][1]["a"] = 0.5
+    if hidden_child:
+        objects[2][1]["m_Children"] = [ptr(61), ptr(65)]
+        objects.update({
+            60: ("GameObject", game_object("Hidden Beacon", 61, 62, 63)),
+            61: ("Transform", transform(60, (60, 0, 0), parent=2)),
+            64: ("GameObject", game_object("Inactive Parent", 65) | {"m_IsActive": False}),
+            65: ("Transform", transform(64, (30, 0, 0), parent=2, children=[67])),
+            66: ("GameObject", game_object("Inherited Hidden Beacon", 67, 68, 69)),
+            67: ("Transform", transform(66, (5, 0, 0), parent=65)),
+            68: ("MeshFilter", {"m_GameObject": ptr(66), "m_Mesh": ptr(5)}),
+            69: ("MeshRenderer", renderer | common_render | {"m_GameObject": ptr(66), "m_Enabled": True}),
+            62: ("MeshFilter", {"m_GameObject": ptr(60), "m_Mesh": ptr(5)}),
+            63: ("MeshRenderer", renderer | common_render | {"m_GameObject": ptr(60), "m_Enabled": False}),
+        })
     if packed_pbr:
         panel = objects[41][1]
         panel["m_ValidKeywords"] = ["_METALLICGLOSSMAP"]

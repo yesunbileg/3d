@@ -29,19 +29,21 @@ GUI-г VM-ийн график терминалаас ажиллуулна. Unity
 | --- | --- |
 | READY | Засварлах `.blend`, packed texture, preview, Asset Browser catalog, эхийн холбоос, QA |
 | PREVIEW | Ойролцоо material эсвэл FBX-ээс хөрвүүлсэн засварлах `.blend` ба хийсэн шалгалтын тайлан |
-| FILE | PNG texture/sprite эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
+| FILE | PNG texture/sprite, RGBAHalf-ийн EXR эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
 | HOLD | Дутуу холбоос, танигдаагүй формат, дэмжигдээгүй шинж эсвэл QA алдааны JSON тайлан |
 
 Blender-ийн **Edit → Preferences → File Paths → Asset Libraries** хэсэгт `blender_assets.cats.txt` байгаа run хавтсыг нэм. Каталог дотор asset бүр Collection хэлбэрээр харагдана. `asset_index.json` нь файл, SHA-256, engine хувилбар, эх PathID, dependency холбоос, шалгалтын үр дүнг харуулна. `HOLD` мөр бүрийн шалтгаан болон харгалзах логийг индексээс харж болно.
 
-Дэмжигдсэн Legacy Action нь өөрийн source Transform-ын NLA track-д хадгалагдана. Action-ийг харахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй track-ийг unmute хийнэ. Олон Transform хөтөлдөг clip нь нэг нэрээр бүлэглэсэн track-уудтай. Бүх track анх mute тул asset эх pose дээрээ нээгдэнэ.
+Дэмжигдсэн Action-ийг тоглуулахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй strip-үүдийг unmute хийнэ. Нэг clip хэд хэдэн Transform болон shape key удирдаж байвал ижил нэртэй strip-үүдийг хамтад нь unmute хийнэ. Asset эх pose, нүүрний эх жинтэйгээ нээгдэнэ.
 
 ## Эхний хувилбарын хамрах хүрээ
 
 - Unity-ийн стандарт compiled bundle болон serialized asset файл. Нэг файл сонгоход зэргэлдээ Unity файл, resource-оос хамаарлыг хайна.
 - Триангуляц хийж болох mesh, UV давхаргууд, source pivot, hierarchy, vertex normal, color болон tangent. Opaque Standard, Unlit, URP-ийн дэмжигдсэн shader тохиргоог Blender node болгон хөрвүүлж, эх shader нэр болон properties-ийг хадгална.
-- Эх bind pose, bone холбоос, дөрөв хүртэлх жинтэй skin. Unity Legacy-ийн дэмжигдсэн position/scale curve-ийг эх замаар нь Action-д холбоод тоглуулж шалгана.
-- Mecanim, quaternion/Euler animation, custom shader, зарим texture slot, blend shape, SpriteAtlas, static batching болон эвдэрсэн dependency нь `HOLD`-д орно. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
+- Эх bind pose, bone холбоос, дөрөв хүртэлх жинтэй skin. Дэмжигдсэн Legacy болон packed clip-ийн Transform, blend shape сувгийг эх замаар нь Action-д холбоод тоглуулж шалгана. Blend shape-ийн normal эсвэл tangent delta байвал байрлалын хөрвүүлэлтийг `PREVIEW` гэж тэмдэглэнэ. Bone pointer, bind pose, bone hash, root hash, skin weight/index болон variable influence огт байхгүй боловч blend shape-тай SkinnedMeshRenderer-ийг эхийн shape key, жин ба Action-тай нь, зохиомол armature үүсгэхгүйгээр хөрвүүлнэ. Зөрүүтэй bone evidence нь HOLD.
+- Local-space, Transform дагасан энгийн LineRenderer-ийн өргөн, өнгө, материалыг шалгана. Unity simulation шаардсан particle, хөдөлгөөний түүх шаардсан trail, camera-facing line-ийн эх тохиргоо ба шалтгааныг `HOLD` тайланд хадгална.
+- GameObject-ийн эхийн өөрийн болон удамшсан active төлөв, Renderer-ийн enabled төлөвийг тусдаа хадгалж, дахин нээсэн .blend дээр эхтэй тулгана. Энгийн non-deforming renderer-ийн тогтмол visibility-г viewport болон render-д хадгална. Энгийн static mesh-ийн child GameObject дээрх эхийн CRC-аар батлагдсан binary activation clip нь render visibility болон Geometry Nodes-оор харагдах геометрийг удирдана. Эдгээрийг frame бүрийн өөрчлөлтийн зааг, завсрын утга болон loop дээр дахин нээж шалгана. Unity runtime-ийн бусад activation үйлдэл баталгаажаагүй тул PREVIEW; root, skinned, morph, effect activation болон анхнаасаа харагдах mesh-гүй тохиолдол HOLD хэвээр.
+- Legacy quaternion-ийн unit, same-hemisphere, zero-tangent source curve-ийг Action болгон хадгалж, Blender дээр append хийсний дараа key болон rotation matrix-ийг шалгана. Unity runtime interpolation тусад нь батлагдаагүй тул PREVIEW; sign discontinuity болон nonzero tangent нь HOLD. Root motion, Unity event callback, танигдаагүй animation binding, SpriteAtlas, static batching, эвдэрсэн dependency нь `HOLD`-д орно. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
 
 SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-ийн шинж, toolchain, аргын үр дүн болон алдааг хадгална. Дараагийн ижил шинжтэй asset дээр өмнө ажилласан аргыг түрүүлж туршина. Production-д ашиглах нэмэлт аргыг шалгахдаа `.venv/bin/python -m tests.qualify` ажиллуулна. Энэ команд бодит Blender round-trip тестээр баталгаажсан аргыг тухайн кодын revision, Blender болон UnityPy хувилбарт бүртгэнэ.
 
@@ -69,7 +71,7 @@ SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-
 
 ## Ойролцоо material
 
-GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Ил тод эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Transparency болон тусгай shader effect-ийг тусад нь шалгана.
+GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ.
 
 
 ## Unity editor package ба FBX
@@ -104,3 +106,5 @@ Blender эхлээд FBX-ийг импортлоод material-уудыг хол�
 | [Unitypackage Importer](https://github.com/utagestudio/unitypackage_loader/tree/ae93f43bb4a533725e8cd14a90fce839d4f2aeda) | Standard, URP болон TextureImporter-ийн дүрэм. Хоёр shader-ийн жишээн дээр texture slot, alpha-ийн эх, scale, scalar утгуудыг тулгасан. |
 | [unitypackage_godot](https://github.com/barcoderdev/unitypackage_godot/tree/63ca781aff8ff3ab94c32f7f114fea6249e07f2b) | GUID болон fileID холбоос, Godot material-ийн хэрэглээ. Судалсан хувилбарт normal map ба smoothness-ийн зарим тохиргоо хоосон үлддэг. |
 | [Unity Asset Extractor](https://github.com/Sunberry95/Unity-Asset-Extractor/tree/85cc7c3b6c83e47a2331fbd32eb22eae9d6cb9b9) | GUID, pathname болон файл гаргах бүтэц. GameToBlend-ийн material node ба Blender QA-д тусдаа хэрэгжүүлэлт ашиглана. |
+
+- PREVIEW material-ийн баталгаажаагүй texture slot-уудыг shader input руу таамгаар холбохгүй. Эхийн pointer-оор олдсон decoded зураг, UV scale/offset, alpha channel-ийг тусдаа unconnected texture node-д pack хийнэ. Олдохгүй slot болон шалтгааныг material approximation-д бүртгэнэ.

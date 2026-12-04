@@ -3,24 +3,33 @@ import math
 from collections import Counter, defaultdict
 from functools import cached_property
 from pathlib import Path, PurePosixPath
+from zlib import crc32
 
 import UnityPy
+from UnityPy.enums import TextureFormat
 from UnityPy.files import SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
 from UnityPy.streams import EndianBinaryReader
 
+from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
+from .effects import EFFECT_RENDERERS, capture_effect
 from .materials import material_approximations, plan_material
+from .textures import write_rgba_half
 
 
 RENDERERS = {"MeshRenderer", "SkinnedMeshRenderer"}
 UNSUPPORTED_RENDERERS = {
-    "ParticleSystemRenderer", "SpriteRenderer", "LineRenderer", "TrailRenderer",
+    "SpriteRenderer",
     "BillboardRenderer", "TilemapRenderer", "SpriteShapeRenderer", "Terrain",
     "CanvasRenderer", "VisualEffect",
 }
+SELECTABLE_RENDERERS = RENDERERS | EFFECT_RENDERERS | UNSUPPORTED_RENDERERS
 FILE_TYPES = {"Texture2D": "Textures", "Sprite": "UI", "Font": "Fonts", "AudioClip": "Audio"}
 UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "TerrainData": "Environments"}
+
+# Unity's packed order IDs are XYZ, XZY, YZX, YXZ, ZXY, ZYX. Blender uses the swapped Y/Z basis.
+PACKED_EULER_MODES = {0: "XZY", 1: "XYZ", 2: "ZYX", 3: "ZXY", 4: "YXZ", 5: "YZX"}
 
 def values(value, names="xyz"):
     if isinstance(value, dict):
@@ -175,6 +184,7 @@ class Package:
         self.materials = {}
         self.images = {}
         self.actions = []
+        self.effects = []
         self.animators = []
         self.legacy = []
         self.issues = []
@@ -196,10 +206,6 @@ class Package:
         if uid in self.meshes:
             return self.meshes[uid]
         item = self.graph.get(reader)
-        shapes = item.m_Shapes
-        if (getattr(shapes, "channels", None) or getattr(shapes, "shapes", None)
-                or isinstance(shapes, list) and shapes):
-            raise Hold("Mesh uses blend shapes that this method cannot verify")
         stream = item.m_StreamData
         if stream and stream.path:
             payload, origin = self.graph.stream(reader, stream.path, stream.offset, stream.size)
@@ -235,6 +241,7 @@ class Package:
             "id": uid, "name": item.m_Name, "vertices": decoder.m_Vertices, "faces": faces,
             "slots": slots, "submeshes": len(triangles), "normals": decoder.m_Normals,
             "colors": decoder.m_Colors, "tangents": decoder.m_Tangents,
+            "blend_shapes": shape_channels(item.m_Shapes, size),
             "uvs": {f"UV{index}": getattr(decoder, f"m_UV{index}") for index in range(8)
                     if getattr(decoder, f"m_UV{index}") is not None},
         }
@@ -246,6 +253,8 @@ class Package:
         self.meshes[uid]["skin_data"] = {
             "bind": bind, "indices": decoder.m_BoneIndices, "weights": decoder.m_BoneWeights,
             "variable_influences": bool(variable and variable.m_Data),
+            "bone_hashes": [int(h) & 0xffffffff for h in (item.m_BoneNameHashes or [])],
+            "root_hash": int(getattr(item, "m_RootBoneNameHash", 0) or 0) & 0xffffffff,
         }
         return self.meshes[uid]
 
@@ -293,7 +302,7 @@ class Package:
             resolve_texture=resolve_texture,
         )
 
-    def visit(self, reader, parent=None, active=True):
+    def visit(self, reader, parent=None, active=True, runtime_controlled=False):
         item = self.graph.get(reader)
         uid = self.graph.identity(reader)
         if uid in self.nodes:
@@ -301,6 +310,7 @@ class Package:
         game_object, gid = self.target(reader, "game_object", item.m_GameObject, "GameObject")
         obj = self.graph.get(game_object)
         components = self.cache.components(game_object)
+        runtime_controlled |= any(comp.type.name in {"MonoBehaviour", "Animation", "Animator"} for comp in components)
         matched = [ref for ref in components if ref.type.name in {"Transform", "RectTransform"}]
         if matched != [reader]:
             raise Hold(f"GameObject {obj.m_Name!r} has an invalid Transform binding")
@@ -308,7 +318,7 @@ class Package:
             "id": uid, "game_object": gid, "name": obj.m_Name,
             "parent": parent, "position": values(item.m_LocalPosition),
             "rotation": values(item.m_LocalRotation, "xyzw"), "scale": values(item.m_LocalScale),
-            "active": bool(active and obj.m_IsActive), "renderers": [],
+            "active_self": bool(obj.m_IsActive), "active": bool(active and obj.m_IsActive), "renderers": [],
         }
         self.nodes[uid] = node
         for comp in components:
@@ -322,6 +332,11 @@ class Package:
             elif kind in {"Animation", "Animator"}:
                 self.link(game_object, "animation_component", comp)
                 (self.animators if kind == "Animator" else self.legacy).append((comp, uid))
+            elif kind in EFFECT_RENDERERS:
+                effect = capture_effect(self, game_object, comp, node, components, runtime_controlled)
+                self.effects.append(effect)
+                self.issues.extend(f"{obj.m_Name} {kind} PathID {comp.path_id}: {reason}"
+                                   for reason in effect["reasons"])
             elif kind in UNSUPPORTED_RENDERERS or kind == "LODGroup":
                 self.issues.append(f"{obj.m_Name} uses {kind}")
         for child in item.m_Children or []:
@@ -329,7 +344,7 @@ class Package:
             actual_parent = self.graph.resolve(self.graph.get(child_reader).m_Father)
             if child_reader.type.name not in {"Transform", "RectTransform"} or actual_parent != reader:
                 raise Hold("Unity child link disagrees with the source parent")
-            self.visit(child_reader, uid, node["active"])
+            self.visit(child_reader, uid, node["active"], runtime_controlled)
 
     def renderer(self, reader, node, components):
         obj = self.graph.get(reader)
@@ -362,7 +377,14 @@ class Package:
                 raise Hold("A textured material has no source UV0 layer")
             materials.append(mid)
         skin = None
+        morph_only = False
+        shape_weights = [0.] * len(mesh["blend_shapes"])
         if reader.type.name == "SkinnedMeshRenderer":
+            weights = getattr(obj, "m_BlendShapeWeights", None)
+            if weights:
+                if len(weights) != len(shape_weights) or not all(map(math.isfinite, weights)):
+                    raise Hold("Renderer blend shape weight count or values differ from its source mesh")
+                shape_weights = weights
             bone_ids = [
                 self.target(reader, f"bone[{index}]", bone, "Transform")[1]
                 for index, bone in enumerate(obj.m_Bones)
@@ -371,52 +393,54 @@ class Package:
             if root_bone:
                 self.target(reader, "root_bone", root_bone, "Transform")
             data = mesh["skin_data"]
+            ref = self.graph.reference(reader)
+            label = f"Skin in {ref['file']} PathID {ref['path_id']} (Mesh PathID {source_mesh.path_id})"
             if data["variable_influences"]:
-                raise Hold("Mesh uses a variable bone influence stream")
-            if not bone_ids or len(set(bone_ids)) != len(bone_ids) or len(data["bind"]) != len(bone_ids):
-                raise Hold("Skinned mesh has incomplete bind poses or bone pointers")
-            count = len(mesh["vertices"])
-            if len(data["weights"] or []) != count or len(data["indices"] or []) != count:
-                raise Hold("Skinned mesh has incomplete vertex weights")
-            weights = []
-            for indices, influence in zip(data["indices"], data["weights"], strict=True):
-                value = [[int(index), weight] for index, weight in zip(indices, influence, strict=True) if weight > 0]
-                if (any(not math.isfinite(w) or w < 0 for w in influence)
-                        or any(not 0 <= idx < len(bone_ids) for idx, weight in value)
-                        or len({idx for idx, weight in value}) != len(value)
-                        or not math.isclose(sum(w for _, w in value), 1, abs_tol=0.002)):
-                    raise Hold("Skinned mesh has invalid or unsupported source weights")
-                weights.append(value)
-            skin = {"bones": bone_ids, "bind": data["bind"], "weights": weights}
+                raise Hold(f"{label} uses a variable bone influence stream")
+            if not bone_ids:
+                morph_only = bool(mesh["blend_shapes"]) and not (
+                    root_bone or data["bind"] or data["bone_hashes"] or data["root_hash"]
+                    or data["weights"] or data["indices"])
+                if not morph_only:
+                    raise Hold(f"{label} has no explicit bone pointers and cannot prove a bone-free morph-only mesh")
+            if not morph_only:
+                if len(set(bone_ids)) != len(bone_ids):
+                    raise Hold(f"{label} has {len(set(bone_ids))} distinct bone pointers of {len(bone_ids)}")
+                if len(data["bind"]) != len(bone_ids):
+                    raise Hold(f"{label} expected {len(bone_ids)} bind poses from source bone pointers, "
+                               f"found {len(data['bind'])}")
+                count = len(mesh["vertices"])
+                weight_rows = len(data["weights"] or [])
+                index_rows = len(data["indices"] or [])
+                if weight_rows != count or index_rows != count:
+                    raise Hold(f"{label} expected {count} vertex weight and index rows, found {weight_rows} and {index_rows}")
+                weights = []
+                for indices, influence in zip(data["indices"], data["weights"], strict=True):
+                    value = [[int(index), weight] for index, weight in zip(indices, influence, strict=True) if weight > 0]
+                    if (any(not math.isfinite(w) or w < 0 for w in influence)
+                            or any(not 0 <= idx < len(bone_ids) for idx, weight in value)
+                            or len({idx for idx, weight in value}) != len(value)
+                            or not math.isclose(sum(w for _, w in value), 1, abs_tol=0.002)):
+                        raise Hold("Skinned mesh has invalid or unsupported source weights")
+                    weights.append(value)
+                skin = {"bones": bone_ids, "bind": data["bind"], "weights": weights}
         node["renderers"].append({
             "id": self.graph.identity(reader), "mesh": mesh_id, "materials": materials,
-            "enabled": bool(obj.m_Enabled and node["active"]), "skin": skin,
+            "component_enabled": bool(obj.m_Enabled),
+            "morph_only": morph_only,
+            "enabled": bool(obj.m_Enabled and node["active"]), "skin": skin, "blend_weights": shape_weights,
         })
 
     def original_animations(self):
         for comp, node in self.animators:
             try:
                 obj = self.graph.get(comp)
-                if obj.m_Controller:
-                    reader, _ = self.target(comp, "controller", obj.m_Controller)
-                    controller = self.graph.get(reader)
-                    if reader.type.name == "AnimatorOverrideController":
-                        for item in controller.m_Clips:
-                            for field in ("m_OriginalClip", "m_OverrideClip"):
-                                clip = getattr(item, field)
-                                if clip:
-                                    _, clip_id = self.target(reader, field, clip, "AnimationClip")
-                                    self.used_clips.add(clip_id)
-                        reader, _ = self.target(reader, "base_controller", controller.m_Controller)
-                        controller = self.graph.get(reader)
-                    for clip in getattr(controller, "m_AnimationClips", []):
-                        _, clip_id = self.target(reader, "controller_clip", clip, "AnimationClip")
-                        self.used_clips.add(clip_id)
-                    self.issues.append("Mecanim controller requires AssetStudio FBX recovery and manual validation")
                 if obj.m_Avatar:
                     self.target(comp, "avatar", obj.m_Avatar, "Avatar")
                 if obj.m_HasTransformHierarchy is False:
                     self.issues.append("Animator uses an optimized Transform hierarchy")
+                if obj.m_Controller:
+                    self.controller_clips(comp, node, obj)
             except Exception as exc:
                 self.issues.append(f"Animator: {error_text(exc)}")
         for comp, node in self.legacy:
@@ -434,10 +458,131 @@ class Package:
             except Exception as exc:
                 self.issues.append(f"Animation: {error_text(exc)}")
 
+    def controller_clips(self, component, root_id, animator):
+        reader, _ = self.target(component, "controller", animator.m_Controller)
+        controller = self.graph.get(reader)
+        overrides = {}
+        if reader.type.name == "AnimatorOverrideController":
+            for override in controller.m_Clips:
+                original, original_id = self.target(reader, "m_OriginalClip", override.m_OriginalClip, "AnimationClip")
+                self.used_clips.add(original_id)
+                if override.m_OverrideClip:
+                    clip, clip_id = self.target(reader, "m_OverrideClip", override.m_OverrideClip, "AnimationClip")
+                    self.used_clips.add(clip_id)
+                    overrides[original_id] = (clip, clip_id)
+            reader, _ = self.target(reader, "base_controller", controller.m_Controller)
+            controller = self.graph.get(reader)
+        takes = {}
+        for pointer in getattr(controller, "m_AnimationClips", []) or []:
+            clip, clip_id = self.target(reader, "controller_clip", pointer, "AnimationClip")
+            self.used_clips.add(clip_id)
+            effective, effective_id = overrides.get(clip_id, (clip, clip_id))
+            takes[effective_id] = effective
+        for clip_id, clip in takes.items():
+            try:
+                if animator.m_HasTransformHierarchy is not False:
+                    self.action(clip, clip_id, root_id)
+            except Exception as exc:
+                source = self.graph.reference(clip)
+                self.issues.append(f"{source['file']} PathID {source['path_id']}: {error_text(exc)}")
+
+    def packed_action(self, clip, clip_id, root_id):
+        muscle = clip.m_MuscleClip
+        if clip.m_Events:
+            raise Hold(f"Clip {clip.m_Name!r} has Unity event callbacks")
+        if clip.m_HasGenericRootTransform or clip.m_HasMotionFloatCurves or muscle.m_Mirror:
+            raise Hold(f"Clip {clip.m_Name!r} uses root motion, motion float curves, or mirroring")
+        if muscle.m_CycleOffset or (muscle.m_LoopTime and muscle.m_LoopBlend):
+            raise Hold(f"Clip {clip.m_Name!r} uses a loop cycle offset or loop pose blending")
+        duration, decoded = packed_channels(clip)
+        children = defaultdict(list)
+        for uid, node in self.nodes.items():
+            children[node["parent"]].append((uid, node["name"]))
+        paths = defaultdict(list)
+        paths[0].append((root_id, ""))
+        stack = [(root_id, "")]
+        while stack:
+            parent, prefix = stack.pop()
+            for uid, name in children[parent]:
+                path = f"{prefix}/{name}" if prefix else name
+                paths[crc32(path.encode("utf-8"))].append((uid, path))
+                stack.append((uid, path))
+
+        curves, edges, targets = [], [], set()
+        for target, keys in decoded:
+            kind = target.typeID or target.classID
+            path_hash = target.path & 0xffffffff
+            if kind not in {1, 4, 137} or target.isPPtrCurve or target.isIntCurve or target.script:
+                raise Hold(f"Clip {clip.m_Name!r} has unsupported packed binding class {kind}, "
+                           f"attribute {target.attribute}, path 0x{path_hash:08x}")
+            matches = paths[path_hash]
+            if len(matches) != 1:
+                raise Hold(f"Clip {clip.m_Name!r} path 0x{path_hash:08x} matches {len(matches)} Transforms "
+                           "under its source Animator")
+            node, source_path = matches[0]
+            if kind == 1:
+                if (target.attribute & 0xffffffff != crc32(b"m_IsActive") or target.customType != 0
+                        or node == root_id or len(keys) != 1
+                        or any(key[1] not in (0., 1.) or key[2] or key[3] or key[5]
+                               or (i < len(keys[0])-1 and key[4] != "CONSTANT"
+                                   and key[1] != keys[0][i+1][1])
+                               for i, key in enumerate(keys[0]))):
+                    raise Hold(f"Clip {clip.m_Name!r} uses unsupported non-binary or root activation")
+                # Only static visual descendants; disabling an Animator or a skinned/effect owner
+                # requires a separate Unity-runtime adapter.
+                pending = [node]
+                while pending:
+                    uid = pending.pop()
+                    if any(owner == uid for _, owner in self.animators + self.legacy):
+                        raise Hold("Activation subtree contains its own animation component")
+                    if any(r["skin"] or r.get("line") or self.meshes[r["mesh"]].get("blend_shapes")
+                           for r in self.nodes[uid]["renderers"]):
+                        raise Hold("Activation of skinned, morph, or effect geometry needs separate validation")
+                    pending.extend(child for child, _ in children[uid])
+                keys = [[[key[0], key[1], 0., 0., "CONSTANT", 0.] for key in keys[0]]]
+                prop = "activation"
+                binding = {"node": node, "path": prop}
+                destination, relation = node, f"m_IsActive:{source_path}"
+            elif kind == 4:
+                prop, _ = TRANSFORM_BINDINGS.get(target.attribute, (None, 1))
+                custom_types = PACKED_EULER_MODES if prop == "rotation_euler" else (0,)
+                if prop is None or target.customType not in custom_types:
+                    raise Hold(f"Clip {clip.m_Name!r} uses unsupported Transform attribute {target.attribute}, "
+                               f"custom type {target.customType}")
+                binding = {"node": node, "path": prop}
+                if prop == "rotation_euler":
+                    binding["rotation_order"] = PACKED_EULER_MODES[target.customType]
+                destination, relation = node, f"{prop}:{source_path}"
+            else:
+                shape_hash = target.attribute & 0xffffffff
+                shapes = [(renderer["id"], shape["name"]) for renderer in self.nodes[node]["renderers"]
+                          for shape in self.meshes[renderer["mesh"]]["blend_shapes"] if shape["hash"] == shape_hash]
+                if len(shapes) != 1 or target.customType not in {0, 20}:
+                    raise Hold(f"Clip {clip.m_Name!r} blend shape 0x{shape_hash:08x} matches "
+                               f"{len(shapes)} channels on source path {source_path!r}")
+                destination, shape_name = shapes[0]
+                prop = f"blendShape.{shape_name}"
+                binding = {"renderer": destination, "shape": shape_hash, "path": prop}
+                relation = f"{prop}:{source_path}"
+            if (destination, prop) in targets:
+                raise Hold(f"Clip {clip.m_Name!r} binds {prop!r} twice on {source_path!r}")
+            targets.add((destination, prop))
+            curves.append(binding | {"channels": keys})
+            edges.append({"from": clip_id, "link": relation, "to": destination})
+        self.edges.extend(edges)
+        self.actions.append({
+            "id": clip_id, "name": clip.m_Name, "owner": root_id, "encoding": "packed",
+            "wrap": 2 if muscle.m_LoopTime else 1, "duration": duration,
+            "sample_rate": clip.m_SampleRate, "curves": curves,
+        })
+
     def action(self, reader, clip_id, root_id):
         clip = self.graph.get(reader)
+        if not clip.m_Legacy and clip.m_MuscleClipSize:
+            self.packed_action(clip, clip_id, root_id)
+            return
         unsupported = (
-            "m_RotationCurves", "m_CompressedRotationCurves", "m_EulerCurves",
+            "m_CompressedRotationCurves", "m_EulerCurves",
             "m_FloatCurves", "m_PPtrCurves", "m_Events", "m_MuscleClipSize",
             "m_HasMotionFloatCurves", "m_HasGenericRootTransform", "m_Compressed",
         )
@@ -451,7 +596,8 @@ class Package:
         for uid, spec in self.nodes.items():
             children[spec["parent"]].append((spec["name"], uid))
         bindings = {}
-        for prop, curves in (("location", raw["m_PositionCurves"]), ("scale", raw["m_ScaleCurves"])):
+        for prop, curves in (("location", raw["m_PositionCurves"]), ("scale", raw["m_ScaleCurves"]),
+                             ("rotation_quaternion", raw.get("m_RotationCurves", []))):
             for curve in curves:
                 node = root_id
                 if curve["path"]:
@@ -472,7 +618,14 @@ class Package:
                     if (not math.isfinite(time) or time < 0 or (keys and time <= keys[-1][0])
                             or sample.get("weightedMode", 0)):
                         raise Hold(f"Clip {clip.m_Name!r} has unsupported key timing or weights")
-                    keys.append([time, values(sample["value"]), values(sample["inSlope"]), values(sample["outSlope"])])
+                    names = "xyzw" if prop == "rotation_quaternion" else "xyz"
+                    value, incoming, outgoing = (values(sample[field], names) for field in ("value", "inSlope", "outSlope"))
+                    if prop == "rotation_quaternion":
+                        if (not math.isclose(sum(v*v for v in value), 1., abs_tol=.002)
+                                or any(incoming) or any(outgoing)
+                                or (keys and sum(a*b for a,b in zip(keys[-1][1], value, strict=True)) < 0)):
+                            raise Hold(f"Clip {clip.m_Name!r} quaternion curve needs verified nonzero tangents or sign handling")
+                    keys.append([time, value, incoming, outgoing])
                 if not keys:
                     raise Hold(f"Clip {clip.m_Name!r} has an empty Transform curve")
                 bindings[key] = keys
@@ -487,7 +640,13 @@ class Package:
         self.actions.append({
             "id": clip_id, "name": clip.m_Name, "owner": root_id,
             "wrap": clip.m_WrapMode, "sample_rate": clip.m_SampleRate,
-            "curves": [{"node": node, "path": prop, "keys": keys} for (node, prop), keys in bindings.items()],
+            "duration": max(keys[-1][0] for keys in bindings.values()),
+            "curves": [
+                {"node": node, "path": prop, "channels": [
+                    [[t, v[i], a[i], b[i], "BEZIER", 0.] for t, v, a, b in keys] for i in range(4)
+                ]} if prop == "rotation_quaternion" else {"node": node, "path": prop, "keys": keys}
+                for (node, prop), keys in bindings.items()
+            ],
         })
 
     def extract(self, root):
@@ -502,18 +661,49 @@ class Package:
                 self.issues.append("Skin bones reference Transforms outside this asset")
         if not rendered and not self.issues:
             self.issues.append("No reconstructable source mesh")
+        if (any(b["path"] == "activation" for c in self.actions for b in c["curves"])
+                and rendered and not any(r["enabled"] for r in rendered)):
+            self.issues.append("Activation asset has no initially visible source renderer for the thumbnail")
+        preview_reasons = []
+        for clip in self.actions:
+            if clip.get("encoding") != "packed" and any(b["path"] == "rotation_quaternion" for b in clip["curves"]):
+                source = self.refs[clip["id"]]
+                preview_reasons.append(f"{source['file']} PathID {source['path_id']}: "
+                                       "Legacy quaternion source keys and component curves preserved; "
+                                       "Unity runtime interpolation has not been independently compared")
+            if any(binding["path"] == "activation" for binding in clip["curves"]):
+                source = self.refs[clip["id"]]
+                preview_reasons.append(f"{source['file']} PathID {source['path_id']}: "
+                                       "GameObject activation maps render visibility and evaluated viewport geometry; "
+                                       "Unity runtime activation beyond visual geometry is not verified")
+        for mesh_id in dict.fromkeys(renderer["mesh"] for renderer in rendered):
+            mesh = self.meshes[mesh_id]
+            shading = sorted({kind for channel in mesh.get("blend_shapes", []) for frame in channel["frames"]
+                              for kind in ("normal", "tangent") if frame[kind]})
+            if shading:
+                source = self.refs[mesh_id]
+                preview_reasons.append(
+                    f"{source['file']} Mesh PathID {source['path_id']}: Blender evaluates blend shape positions "
+                    f"and stores source {' and '.join(shading)} deltas as mesh attributes"
+                )
         features = {
             "versions": sorted({ref["version"] for ref in self.refs.values()}),
             "shaders": sorted({material["shader"] for material in self.materials.values()}),
             "uv_layers": sorted({uv for mesh in self.meshes.values() for uv in mesh["uvs"]}),
             "images": bool(self.images), "skin": any(item["skin"] for item in rendered),
-            "legacy_animation": bool(self.actions),
+            "legacy_animation": any(clip.get("encoding") != "packed" for clip in self.actions),
+            "packed_animation": any(clip.get("encoding") == "packed" for clip in self.actions),
+            "blend_shapes": any(mesh["blend_shapes"] for mesh in self.meshes.values()),
+            "line_renderer": any(render.get("line") for render in rendered),
         }
         data = {
             "asset": self.entry, "nodes": list(self.nodes.values()), "meshes": self.meshes,
             "materials": self.materials, "images": self.images, "actions": self.actions,
             "dependencies": self.refs, "edges": self.edges, "features": features,
+            "preview_reasons": preview_reasons,
         }
+        if self.effects:
+            data["effects"] = self.effects
         return data
 
 
@@ -558,18 +748,26 @@ class UnityCache:
             if stream and stream.path:
                 texture.image_data, origin = self.graph.stream(reader, stream.path, stream.offset, stream.size)
                 texture.m_StreamData = None
-            image = texture.image
-            if image.size != (texture.m_Width, texture.m_Height) or not image.width or not image.height:
-                raise Hold(f"Texture {texture.m_Name!r} did not decode at the source dimensions")
-            path = self.stage / "images" / f"{uid}.png"
-            image.save(path, format="PNG")
+            size = [texture.m_Width, texture.m_Height]
+            if texture.m_TextureFormat == TextureFormat.RGBAHalf:
+                path = self.stage / "images" / f"{uid}.exr"
+                write_rgba_half(path, texture, reader)
+                alpha_mode = "CHANNEL_PACKED"
+            else:
+                image = texture.image
+                if list(image.size) != size or not image.width or not image.height:
+                    raise Hold(f"Texture {texture.m_Name!r} did not decode at the source dimensions")
+                path = self.stage / "images" / f"{uid}.png"
+                image.save(path, format="PNG")
+                alpha_mode = "STRAIGHT"
             settings = texture.m_TextureSettings
             wrap_u = settings.m_WrapU if settings.m_WrapU is not None else settings.m_WrapMode
             wrap_v = settings.m_WrapV if settings.m_WrapV is not None else settings.m_WrapMode
             self.images[uid] = {
                 "id": uid, "name": texture.m_Name, "path": path.relative_to(self.stage).as_posix(),
-                "sha256": file_hash(path), "size": list(image.size), "wrap": wrap_u if wrap_u == wrap_v else None,
+                "sha256": file_hash(path), "size": size, "wrap": wrap_u if wrap_u == wrap_v else None,
                 "filter": settings.m_FilterMode, "color_space": texture.m_ColorSpace, "stream": origin,
+                "alpha_mode": alpha_mode,
             }
         return self.images[uid]
 
@@ -670,13 +868,17 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 transform = graph.get(item)
                 gm = graph.resolve(transform.m_GameObject, "GameObject")
                 components = cache.components(gm)
-                useful |= bool({r.type.name for r in components} & (RENDERERS | UNSUPPORTED_RENDERERS))
+                useful |= any(comp.type.name in SELECTABLE_RENDERERS for comp in components)
                 stack.extend(graph.resolve(child) for child in transform.m_Children or [])
                 traversed.add(id(item))
             if not useful:
                 continue
             package = Package(graph, cache, entry)
             spec = package.extract(reader)
+            if package.effects:
+                entry = entry | {"effects": package.effects}
+            if spec["preview_reasons"]:
+                entry = entry | {"preview_reasons": spec["preview_reasons"]}
             clip_ids.update(package.used_clips)
             if package.issues:
                 entries.append(entry | {"status": "HOLD", "reasons": sorted(set(package.issues)),
@@ -716,7 +918,7 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entries.append(entry | {"status": "HOLD", "reasons": ["No verified renderer, material slots or pivot for this mesh"]})
             elif kind == "GameObject":
                 comps = cache.components(reader)
-                if any(r.type.name in RENDERERS | UNSUPPORTED_RENDERERS for r in comps) and not any(
+                if any(r.type.name in SELECTABLE_RENDERERS for r in comps) and not any(
                     id(r) in traversed for r in comps if r.type.name in {"Transform", "RectTransform"}
                 ):
                     entries.append(entry | {"status": "HOLD", "reasons": ["Renderer is outside a verified Transform hierarchy"]})

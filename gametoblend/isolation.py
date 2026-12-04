@@ -11,6 +11,14 @@ SYSTEM_MOUNTS = ("/usr", "/etc/ld.so.cache", "/etc/alternatives", "/etc/fonts")
 TOOL_DIR = Path(os.environ.get("GAMETOBLEND_TOOLS", "/workspace/tools")).resolve()
 
 
+def blender_executable():
+    configured = os.environ.get("GAMETOBLEND_BLENDER")
+    executable = shutil.which(configured or "blender")
+    if configured and not executable:
+        raise RuntimeError(f"Configured Blender executable is unavailable: {configured}")
+    return Path(executable).resolve() if executable else None
+
+
 def worker(command, staging, log, *, source=None, extras=(), timeout=900):
     """Run file decoders with a read-only source and a private writable staging area."""
     bwrap = shutil.which("bwrap")

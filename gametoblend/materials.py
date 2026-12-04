@@ -1,5 +1,5 @@
 """Map Unity material properties to Blender with source slot evidence."""
-from .common import Hold
+from .common import Hold, error_text
 
 
 SHADERS = {
@@ -52,6 +52,23 @@ def map_pbr(shader, active, properties, keywords, base, resolve_texture):
     scale_default = 0.5 if shader == URP_LIT else 1.0
     return metallic, {"source": alpha_source, "scale": properties.get(strength_property, scale_default),
                       "scale_property": strength_property}
+
+
+def cutout_opacity(shader, properties, keywords, base, tint):
+    standard = shader == "Standard" and properties.get("_Mode") == 1
+    urp = shader == URP_LIT and properties.get("_AlphaClip") == 1 and properties.get("_Surface", 0) == 0
+    if not (standard or urp) or "_ALPHATEST_ON" not in keywords:
+        return None
+    if {"_ALPHABLEND_ON", "_ALPHAPREMULTIPLY_ON", "_SURFACE_TYPE_TRANSPARENT"}.intersection(keywords):
+        return None
+    cutoff = properties.get("_Cutoff", 0.5)
+    if not (0 <= cutoff <= 1 and 0 <= tint[3] <= 1):
+        raise Hold("Source alpha cutoff or alpha tint is outside [0, 1]")
+    gloss_uses_alpha = ALBEDO_ALPHA_KEYWORD in keywords or (urp and "_GLOSSINESS_FROM_BASE_ALPHA" in keywords)
+    texture_alpha = base is not None and not gloss_uses_alpha
+    if texture_alpha and not base.get("alpha_from_input", True):
+        return None
+    return {"cutoff": cutoff, "tint_alpha": tint[3], "texture_alpha": texture_alpha}
 
 
 def plan_material(
@@ -133,7 +150,17 @@ def plan_material(
                 reasons.append("Normal texture lacks verified authored tangent-space encoding")
 
     base = resolve_texture(texture_slot) if texture_slot in active else None
+    tint = colors.get(color_slot, WHITE)
+    opacity = cutout_opacity(shader, combined, keywords, base, tint)
     if approximation:
+        if opacity:
+            approximation["opacity"] = {"mode": "cutout", "cutoff": opacity["cutoff"],
+                                        "texture_slot": texture_slot if opacity["texture_alpha"] else None,
+                                        "color_property": color_slot if color_slot in colors else None}
+        elif (tint[3] != 1 or any("ALPHA" in key or "TRANSPARENT" in key for key in keywords)
+              or any(combined.get(key, 0) for key in ("_Mode", "_AlphaClip", "_Surface"))
+              or render_queue is not None and render_queue >= 2450):
+            reasons.append("Source opacity mode is outside the verified cutout mapping")
         metallic_map, smoothness_map = map_pbr(shader, active, combined, keywords, base, pbr_texture)
         if metallic_map:
             mapped.add("_MetallicGlossMap")
@@ -146,6 +173,20 @@ def plan_material(
             }
         approximation["unmapped_texture_slots"] = sorted(active.keys() - mapped - obsolete)
 
+    retained = {}
+    if approximation:
+        failures = {}
+        for slot in sorted(active.keys() - mapped):
+            try:
+                binding = resolve_texture(slot, "packed")
+                if not binding:
+                    raise Hold("No verified decoded image")
+                retained[slot] = binding
+            except Exception as exc:
+                failures[slot] = error_text(exc)
+        approximation["retained_texture_slots"] = sorted(retained)
+        approximation["unretained_texture_slots"] = failures
+
     if shader in PBR_VARIANTS:
         smoothness = combined.get(PBR_VARIANTS[shader][1], 0.5)
     else:
@@ -153,12 +194,13 @@ def plan_material(
     return {
         "id": material_id, "name": label, "shader": shader, "shader_id": shader_id, "unlit": unlit,
         "base": base,
-        "tint": colors.get(color_slot, WHITE), "metallic": combined.get("_Metallic", 0),
+        "tint": tint, "metallic": combined.get("_Metallic", 0),
         "roughness": 1 - smoothness,
         "emission": emitter, "normal": normal, "metallic_map": metallic_map, "smoothness_map": smoothness_map,
-        "approximation": approximation,
+        "opacity": opacity,
+        "approximation": approximation, "retained_textures": retained,
         "original": {"floats": floats, "ints": ints, "colors": colors, "keywords": keywords,
-                     "texture_slots": textures},
+                     "texture_slots": textures, "render_queue": render_queue},
     }
 
 
