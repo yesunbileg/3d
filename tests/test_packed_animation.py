@@ -158,10 +158,10 @@ for owner in (root, slider, shapes):
     strip.mute = False
     playing.append(strip)
 actions = {strip.action for strip in playing}
-if hasattr(bpy.types.Action, "slots"):
+if bpy.types.Action.bl_rna.properties.get("slots") is not None:
     take, = actions
     assert len(take.slots) == 3
-    assert {strip.action_slot for strip in playing} == set(take.slots)
+    assert {strip.action_slot.handle for strip in playing} == {slot.handle for slot in take.slots}
 else:
     assert len(actions) == 3
 
