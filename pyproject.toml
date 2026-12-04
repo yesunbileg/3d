@@ -1,0 +1,21 @@
+[project]
+name = "gametoblend"
+version = "0.1.0"
+description = "Local, evidence-checked Unity asset packaging for Blender"
+requires-python = ">=3.11"
+dependencies = ["UnityPy==1.25.4", "PyYAML==6.0.3"]
+
+[project.optional-dependencies]
+test = ["pytest==9.0.2"]
+
+[project.scripts]
+gametoblend = "gametoblend.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gametoblend*"]
+
+[tool.setuptools.package-data]
+gametoblend = ["skills.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

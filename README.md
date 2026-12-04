@@ -1,0 +1,89 @@
+# GameToBlend
+
+Unity-ийн зөвшөөрөлтэй asset-уудыг Blender дээр засварлах сан болгон гаргах локал хэрэгсэл. UnityPy нь эх өгөгдөл болон serialized file + PathID холбоосыг уншина. Blender нь asset бүрийг нэг `.blend` файл болгож, хадгалсан файлаа дахин нээж баталгаажуулна.
+
+## VM дээр эхлэх
+
+```bash
+cd /workspace/3d
+./bin/gametoblend gui
+```
+
+GUI-г VM-ийн график терминалаас ажиллуулна. Unity-ийн build-ийн data хавтас эсвэл bundle файл, гаралтын хавтас, ашиглах зөвшөөрлийн тэмдэглэлээ оруул. Хүсвэл asset нэрээр шүүж, AssetStudio FBX экспортыг идэвхжүүл. Гарсан мөр дээр давхар дарахад файл эсвэл тайлан нээгдэнэ.
+
+Терминалаас ажиллуулах жишээ.
+
+```bash
+./bin/gametoblend analyze "/path/to/Game_Data"
+./bin/gametoblend run "/path/to/Game_Data" \
+  --permission-note "Миний Unity төсөл" \
+  --name MyGame
+./bin/gametoblend history
+```
+
+`--only Beacon` нь asset-ийн нэр болон Unity container path-аар шүүнэ. `--recovery` нь AssetStudioMod-ын FBX, texture хувилбаруудыг `HOLD/AssetStudio`-д нэмнэ. Үндсэн гаралт `output/<game>/<run>/` дотор үүснэ. `--output`-оор өөр хавтас сонгож болно.
+
+## Бэлэн сан
+
+| Төлөв | Үр дүн |
+| --- | --- |
+| READY | Засварлах `.blend`, packed texture, preview, Asset Browser catalog, эхийн холбоос, QA |
+| PREVIEW | Ойролцоо material эсвэл FBX-ээс хөрвүүлсэн засварлах `.blend` ба хийсэн шалгалтын тайлан |
+| FILE | PNG texture/sprite эсвэл эх audio/font формат. Ижил байттай payload нэг файлд хадгалагдана |
+| HOLD | Дутуу холбоос, танигдаагүй формат, дэмжигдээгүй шинж эсвэл QA алдааны JSON тайлан |
+
+Blender-ийн **Edit → Preferences → File Paths → Asset Libraries** хэсэгт `blender_assets.cats.txt` байгаа run хавтсыг нэм. Каталог дотор asset бүр Collection хэлбэрээр харагдана. `asset_index.json` нь файл, SHA-256, engine хувилбар, эх PathID, dependency холбоос, шалгалтын үр дүнг харуулна. `HOLD` мөр бүрийн шалтгаан болон харгалзах логийг индексээс харж болно.
+
+Дэмжигдсэн Legacy Action нь өөрийн source Transform-ын NLA track-д хадгалагдана. Action-ийг харахдаа **NLA Editor** дээр тухайн clip-ийн нэртэй track-ийг unmute хийнэ. Олон Transform хөтөлдөг clip нь нэг нэрээр бүлэглэсэн track-уудтай. Бүх track анх mute тул asset эх pose дээрээ нээгдэнэ.
+
+## Эхний хувилбарын хамрах хүрээ
+
+- Unity-ийн стандарт compiled bundle болон serialized asset файл. Нэг файл сонгоход зэргэлдээ Unity файл, resource-оос хамаарлыг хайна.
+- Триангуляц хийж болох mesh, UV давхаргууд, source pivot, hierarchy, vertex normal, color болон tangent. Opaque Standard, Unlit, URP-ийн дэмжигдсэн shader тохиргоог Blender node болгон хөрвүүлж, эх shader нэр болон properties-ийг хадгална.
+- Эх bind pose, bone холбоос, дөрөв хүртэлх жинтэй skin. Unity Legacy-ийн дэмжигдсэн position/scale curve-ийг эх замаар нь Action-д холбоод тоглуулж шалгана.
+- Mecanim, quaternion/Euler animation, custom shader, зарим texture slot, blend shape, SpriteAtlas, static batching болон эвдэрсэн dependency нь `HOLD`-д орно. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
+
+SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-ийн шинж, toolchain, аргын үр дүн болон алдааг хадгална. Дараагийн ижил шинжтэй asset дээр өмнө ажилласан аргыг түрүүлж туршина. Production-д ашиглах нэмэлт аргыг шалгахдаа `.venv/bin/python -m tests.qualify` ажиллуулна. Энэ команд бодит Blender round-trip тестээр баталгаажсан аргыг тухайн кодын revision, Blender болон UnityPy хувилбарт бүртгэнэ.
+
+Задлалт болон Blender worker нь сүлжээгүй bubblewrap орчинд ажиллана. Worker эх хавтсыг read-only горимоор уншина. Зөвшөөрлийн тэмдэглэл нь тухайн run-ийн provenance-д хадгалагдана.
+
+## Жишээ ба суулгасан хэрэгсэл
+
+```bash
+.venv/bin/python -m tests.fixture examples/Beacon
+./bin/gametoblend run examples/Beacon --name BeaconDemo \
+  --permission-note "GameToBlend-ийн өөрийн жишээ" --recovery
+```
+
+Энэ жишээ хоёр `.blend`, PNG, WAV болон дутуу texture-тэй нэг `HOLD` тайлан үүсгэнэ. WAV-ийн alias индексэд бүртгэгдэнэ. Жишээ bundle, texture, mesh, motion, audio нь `tests/fixture.py`-ээр үүсдэг.
+
+`./bin/gametoblend tools` нь суусан хэрэгслүүдийг харуулна. VM дээр AssetStudioMod v0.20.0, AssetRipper 2.0.0, UnityPy 1.25.4 болон Blender 4.3.2 ашигласан. AssetRipper-ийг Unity project сэргээх, эх asset-ийг GUI дээр тусад нь шинжлэхэд `/workspace/tools/assetripper` командаар ажиллуулж болно. AssetStudio CLI-ийн командуудыг `/workspace/tools/assetstudio --help` харуулна. Upstream source checkout-ууд `/workspace/tools/src` дотор бий.
+
+Шинэ Linux x64 VM дээр Blender 4.3+, bubblewrap, Python, uv суусан үед `./bin/setup --unity-tools` Python dependency болон Unity хэрэгслүүдийг суулгана. Хэрэгслүүдийн байршлыг `GAMETOBLEND_TOOLS` хувьсагчаар өөрчилж болно.
+
+[AssetStudioMod](https://github.com/aelurum/AssetStudioMod) · [AssetRipper](https://github.com/AssetRipper/AssetRipper) · [UnityPy](https://github.com/K0lb3/UnityPy)
+
+## Эх файлын индекс
+
+`./bin/gametoblend index /path/to/Game_Data > source-index.json` нь файл хөрвүүлэхээс өмнө asset, dependency болон AnimationClip ID-ийн холбоосыг шалгана. `SOURCE_PASS` нь эхийн шалгалт давсныг заана. `diagnostics` талбарт асуудлын шалтгаан, тохирох tool болон дараагийн шалгалт бий. Индексийн зөвлөмжийг одоогоор тогтмол дүрмээр гаргадаг.
+
+## Ойролцоо material
+
+GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Ил тод эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Normal map, transparency болон тусгай shader effect-ийг тусад нь шалгана.
+
+
+## Unity editor package ба FBX
+
+Unity-ээс экспортолсон `.unitypackage` доторх material, shader, texture-г GUID-аар индексжүүлнэ. Багц дотор FBX байвал шууд уншина. Тусдаа FBX-үүдтэй бол GUI дээр **SourceFiles (unitypackage)** хавтсыг сонго.
+
+```bash
+./bin/gametoblend index MyPack.unitypackage --source-files ./SourceFiles --material-preview
+./bin/gametoblend run MyPack.unitypackage --source-files ./SourceFiles \
+  --permission-note "Миний asset багц" --material-preview
+```
+
+Материалын дарааллыг `MaterialList.txt` дэх prefab + mesh нэр, slot-ын дарааллаар онооно. Хүснэгтэд таарах mesh байхгүй бол FBX-д бичигдсэн material нэрээр багцын ганц `.mat`-тай тулгана. `asset_index.json` дотор mesh бүрийн оноосон GUID, эх texture slot, ашигласан tint болон emission property харагдана. Дутуу texture GUID, давхардсан material нэр, эсвэл зөрсөн slot-ын тоо `HOLD` шалтгаан болно.
+
+Blender эхлээд FBX-ийг импортлоод material-уудыг холбоно. Хадгалсан `.blend`-ийг дахин нээж mesh, transform/pivot, UV, bone, weight, Action keyframe болон material slot импортын үед байснаараа хадгалагдсан эсэхийг шалгана. Эдгээрийг Unity доторх prefab харагдацтай тулгахад тухайн төслийн нэмэлт өгөгдөл хэрэгтэй тул FBX гаралт `PREVIEW` төлөвтэй.
+
+Энэ хэрэгжүүлэлтэд Synty Unity-to-Godot Converter-ийн GUID-аар dependency тогтоох, prefab дотор material slot-ын дарааллыг хадгалах, tint ба emission property-г тус тусад нь оноох аргыг ашигласан. Shader нэр болон property-г эх өгөгдлөөс авдаг. Blender-ийн node урсгал дээр өөрийн хэрэгжүүлэлт ашигласан. [Судалсан хувилбар](https://github.com/DeniedWorks/synty-godot-converter/tree/e58a4b87ea3f5b6847c7ac8b14909f03a65adfed)

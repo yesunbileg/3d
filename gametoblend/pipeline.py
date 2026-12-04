@@ -1,0 +1,315 @@
+import itertools
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections import Counter
+from datetime import datetime, timezone
+from importlib.metadata import version
+from pathlib import Path
+
+from . import __version__
+from .analyzer import analyze
+from .common import CATEGORIES, Hold, artifact, contained_path, data_hash, dump, encode, error_text, file_hash, read, safe_name
+from .isolation import PROJECT, TOOL_DIR, worker
+from .learning import Experience, METHODS, fingerprint, now
+
+
+ADAPTERS = {"unity": "UnityPy", "unity-package": "Unity package GUID index"}
+HOLD_MESSAGES = {
+    "unity-project": "This is Unity source. Provide a compiled asset bundle or Unity data folder.",
+    "unity-unreadable": "Unity layout detected, but no supported unencrypted bundle or serialized file was found.",
+    "archive": "Provide the unpacked, authorized Unity asset bundle or data directory.",
+    "godot": "Godot detected. No verified Godot adapter is installed.",
+    "unreal": "Unreal detected. No verified Unreal adapter is installed.",
+    "source": "Source engine detected. No verified Source adapter is installed.",
+    "unknown": "No supported engine signature was found.",
+}
+CATALOG_NAMESPACE = uuid.UUID("afeb2301-a8fe-450e-ace1-738a5266d9d3")
+RECOVERY_MODEL = TOOL_DIR / "AssetStudioMod" / "AssetStudioModCLI"
+
+
+def toolchain():
+    blender = shutil.which("blender")
+    if blender:
+        result = subprocess.run([blender, "--version"], capture_output=True, text=True, timeout=15, check=True)
+        blender_version = result.stdout.splitlines()[0].strip()
+    else:
+        blender_version = "Blender unavailable"
+    return f"{blender_version} / UnityPy {version('UnityPy')}"
+
+
+def revision():
+    sources = sorted(Path(__file__).resolve().parent.glob("*.py")) + [Path(__file__).with_name("skills.json")]
+    return data_hash([(path.name, file_hash(path)) for path in sources])[:20]
+
+
+def catalogs(path):
+    ids = {name: str(uuid.uuid5(CATALOG_NAMESPACE, name)) for name in CATEGORIES}
+    definitions = ["# Blender Asset Library Catalog Definition File", "VERSION 1", ""]
+    definitions.extend(f"{uid}:{name}:{name}" for name, uid in ids.items())
+    (path / "blender_assets.cats.txt").write_text("\n".join(definitions) + "\n", encoding="utf-8")
+    return ids
+
+
+def hold_entry(entry, *reasons):
+    return {**entry, "status": "HOLD", "reasons": [*entry.get("reasons", []), *reasons]}
+
+
+def issue_entry(kind, source, reason):
+    return {"id": data_hash([kind, source, reason])[:24], "name": source, "category": "Objects",
+            "source": {"file": source, "class": kind}, "status": "HOLD", "reasons": [reason]}
+
+
+def install_outputs(entries, final, staging):
+    by_hash = {}
+    for entry in entries:
+        name = f"{safe_name(entry['name'])} [{entry['id'][:12]}]"
+        if entry["status"] == "FILE":
+            try:
+                filename = artifact(staging, entry.pop("staged_file"))
+                sha = file_hash(filename)
+                if sha != entry["file_meta"]["sha256"]:
+                    raise Hold("Extracted media SHA-256 changed before publication")
+                key = (entry["category"], filename.suffix, sha)
+                if key in by_hash:
+                    existing = by_hash[key]
+                    entry["file"] = existing["file"]
+                    entry["duplicate_of"] = existing["id"]
+                else:
+                    destination = final / entry["category"] / (name + filename.suffix)
+                    shutil.copyfile(filename, destination)
+                    entry["file"] = destination.relative_to(final).as_posix()
+                    by_hash[key] = entry
+                entry["sha256"] = sha
+            except Exception as exc:
+                entry.update(hold_entry(entry, error_text(exc)))
+        if entry["status"] in {"READY", "PREVIEW"}:
+            folder = final / entry["category"] if entry["status"] == "READY" else final / "PREVIEW"
+            folder.mkdir(exist_ok=True)
+            destination = folder / f"{name}.blend"
+            preview = final / "previews" / f"{name}.png"
+            try:
+                source = artifact(staging, entry.pop("candidate"))
+                thumbnail = artifact(staging, entry.pop("candidate_preview"))
+                shutil.copyfile(source, destination)
+                shutil.copyfile(thumbnail, preview)
+                entry["file"] = destination.relative_to(final).as_posix()
+                entry["sha256"] = file_hash(destination)
+                entry["preview"] = preview.relative_to(final).as_posix()
+            except Exception as exc:
+                destination.unlink(missing_ok=True)
+                preview.unlink(missing_ok=True)
+                entry.update(hold_entry(entry, error_text(exc)))
+        if entry["status"] == "HOLD":
+            filename = final / "HOLD" / f"{name}.json"
+            entry["report"] = filename.relative_to(final).as_posix()
+            dump(filename, entry)
+    return entries
+
+
+def compile_assets(entries, stage, library, category_ids, experience, run_id, tools, rev, recipe, timeout, progress):
+    queued = [entry for entry in entries if entry["status"] == "BUILD"]
+    blender = shutil.which("blender")
+    if not blender:
+        for entry in queued:
+            entry.update(hold_entry(entry, "Blender executable is unavailable"))
+        return []
+    attempts = []
+    configs = {}
+    for entry in queued:
+        uid = entry["id"]
+        key = fingerprint(entry["features"], tools, rev)
+        methods = [recipe] if recipe else experience.compatible(key, tools, rev)
+        configs[uid] = (key, iter(methods))
+        entry["attempts"] = []
+    for batch_number in itertools.count(1):
+        active = []
+        jobs = []
+        for entry in queued:
+            uid = entry["id"]
+            method = next(configs[uid][1], None)
+            if method:
+                jobs.append({"id": uid, "spec": entry["spec"], "recipe": method,
+                             "catalog": category_ids[entry["category"]]})
+                active.append(entry)
+            else:
+                entry.update(hold_entry(entry, "No compatible recipe passed Blender validation",
+                                        *(item["error"] for item in entry["attempts"] if "error" in item)))
+        if not jobs:
+            break
+        progress(f"Blender build and validation {batch_number} · {len(jobs)} asset(s)")
+        request, result = f"build-{batch_number}.json", f"result-{batch_number}.json"
+        dump(stage / request, jobs)
+        log = library / "logs" / f"blender-{batch_number}.log"
+        status = worker(
+            [blender, "--background", "--threads", "2", "--factory-startup", "--disable-autoexec", "-noaudio",
+             "--python-exit-code", "90", "--python", PROJECT / "gametoblend" / "blender_worker.py",
+             "--", stage, request, result],
+            stage, log, timeout=timeout,
+        )
+        try:
+            results = {record["id"]: record for record in read(artifact(stage, result))}
+        except (ValueError, OSError):
+            results = {}
+        queued = []
+        for entry, job in zip(active, jobs, strict=True):
+            uid = entry["id"]
+            method = job["recipe"]
+            evidence = results.get(uid) or {"error": f"Blender worker returned {status} before producing validation evidence"}
+            log_ref = log.relative_to(library).as_posix()
+            passed = bool(evidence.get("checks"))
+            detail = {"recipe": method, "checks": evidence["checks"], "log": log_ref} if passed else {
+                "recipe": method, "error": evidence["error"], "log": log_ref,
+            }
+            entry["attempts"].append(detail)
+            attempts.append((run_id, uid, configs[uid][0], method, "PASS" if passed else "FAIL", encode(detail)))
+            if passed:
+                entry.update(evidence.get("provenance", {}))
+                preview = entry.get("preview_reasons") or entry.get("material_approximations")
+                entry.update(status="PREVIEW" if preview else "READY", recipe=method, qa=evidence["checks"],
+                             candidate=evidence["file"], candidate_preview=evidence["preview"])
+            else:
+                queued.append(entry)
+    for entry in entries:
+        entry.pop("spec", None)
+    return attempts
+
+
+def recover_fbx(stage, library, root, selected_file, only, timeout, progress):
+    if not RECOVERY_MODEL.is_file():
+        return {"status": "HOLD", "reason": f"AssetStudioMod CLI is unavailable at {RECOVERY_MODEL}"}
+    requests = (
+        ("objects", ["--mode", "splitObjects", "--fbx-animation", "auto"]),
+        ("animators", ["--mode", "animator", "--fbx-animation", "auto"]),
+    )
+    progress("AssetStudioMod FBX export")
+    exports = []
+    for key, args in requests:
+        directory = stage / f"recovery-{key}"
+        directory.mkdir()
+        log = library / "logs" / f"assetstudio-{key}.log"
+        asset_input = Path("/game-input") / (selected_file or "")
+        cmd = [RECOVERY_MODEL, asset_input, *args, "--output", directory]
+        if only:
+            cmd.extend(("--filter-by-name", only))
+        status = worker(cmd, stage, log, source=root, extras=(TOOL_DIR / "AssetStudioMod", TOOL_DIR / "dotnet"), timeout=timeout)
+        files = []
+        for path in sorted(directory.rglob("*")):
+            # Skip generated arbitrary extensions, links, and anything outside the worker's export directory.
+            if path.suffix.casefold() not in {".fbx", ".png", ".jpg", ".bmp", ".tga", ".webp"} or path.is_symlink():
+                continue
+            relative = path.relative_to(directory)
+            try:
+                path = artifact(directory, relative)
+            except Hold:
+                continue
+            target = library / "HOLD" / "AssetStudio" / key / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+            files.append(target.relative_to(library).as_posix())
+        exports.append({"mode": key, "exit": status, "files": files, "log": log.relative_to(library).as_posix()})
+    result = {"status": "HOLD", "reason": "FBX recovery assets require original source and Blender validation", "exports": exports}
+    dump(library / "HOLD" / "assetstudio-recovery.json", result)
+    return result
+
+
+def package_source_files(probe, source_files):
+    if not source_files:
+        return None
+    if probe["engine"] != "unity-package" or len(probe["files"]["unity-package"]) != 1:
+        raise ValueError("SourceFiles requires a single Unity editor package")
+    folder = Path(source_files).expanduser().resolve(strict=True)
+    if not folder.is_dir():
+        raise ValueError("SourceFiles must be a directory")
+    return folder
+
+
+def run(
+    source, output, db, permission, *, name=None, only=None, recovery=False, timeout=900,
+    progress=print, recipe=None, material_preview=False, source_files=None,
+):
+    if not permission or not permission.strip():
+        raise ValueError("A permission note is required for the input files")
+    if recipe and recipe not in METHODS:
+        raise ValueError("Unknown Blender recipe")
+    source, root, probe = analyze(source)
+    external = package_source_files(probe, source_files)
+    output = Path(output).expanduser().resolve()
+    db = Path(db).expanduser().resolve()
+    if source.is_dir() and (contained_path(source, output) or contained_path(source, db)):
+        raise ValueError("Choose an output and experience database outside the input directory")
+    output.mkdir(parents=True, exist_ok=True)
+    project_name = name or (source.name if source.is_dir() else source.stem)
+    game_folder = output / safe_name(project_name)
+    game_folder.mkdir(exist_ok=True)
+    if not game_folder.resolve().is_relative_to(output) or (source.is_dir() and contained_path(source, game_folder)):
+        raise ValueError("Library destination resolves outside the output or inside the input")
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
+    library_final = game_folder / run_id
+    engine = probe["engine"]
+    input_count = len(probe["files"].get("unity-native", [])) + len(probe["files"].get("unity-package", []))
+    progress(f"Detected {engine} · {input_count} Unity input file(s)")
+    tools, rev = toolchain(), revision()
+    store = Experience(db)
+    with tempfile.TemporaryDirectory(prefix=".building-", dir=game_folder) as pending:
+        staging, library = Path(pending) / "stage", Path(pending) / "library"
+        staging.mkdir()
+        (staging / "candidates").mkdir()
+        library.mkdir()
+        for folder in (*CATEGORIES, "HOLD", "previews", "logs"):
+            (library / folder).mkdir()
+        category_ids = catalogs(library)
+        config = probe["files"]
+        index = {
+            "format": 1, "pipeline": __version__, "run_id": run_id, "engine": engine, "name": project_name,
+            "created_at": now(), "toolchain": tools, "revision": rev,
+            "profile": {"permission_note": permission.strip(), "file_filter": only, "input": source.name, "files": config},
+            "catalogs": category_ids,
+        }
+        if external:
+            index["profile"]["source_files"] = external.name
+        attempts = []
+        if engine in ADAPTERS:
+            dump(staging / "input.json", {"files": config, "only": only, "selected_file": probe["selected_file"],
+                                          "material_preview": material_preview, "source_files": str(external) if external else None})
+            progress(f"{ADAPTERS[engine]} dependency mapping")
+            log = library / "logs" / ("unitypy.log" if engine == "unity" else "unitypackage.log")
+            status = worker([sys.executable, PROJECT / "gametoblend" / "extract_worker.py", staging],
+                            staging, log, source=root, extras=(external,) if external else (), timeout=timeout)
+            try:
+                extraction = read(artifact(staging, "extraction.json"))
+            except (OSError, ValueError):
+                extraction = {"entries": [], "inventory": {}, "unity_versions": [], "errors": [{
+                    "source": source.name, "reason": f"Source worker failed before preparing assets (exit {status}). See logs/{log.name}."
+                }]}
+            entries = extraction["entries"]
+            index["inventory"] = extraction["inventory"]
+            index["profile"]["unity_versions"] = extraction["unity_versions"]
+            entries.extend(issue_entry("unreadable", item["source"], item["reason"]) for item in extraction["errors"])
+            entries.extend(issue_entry("unreadable", file, HOLD_MESSAGES["unity-unreadable"])
+                           for file in config.get("unity-unreadable", []))
+            if not entries:
+                entries.append(issue_entry("empty", source.name, "No supported assets matched this input or filter"))
+            attempts = compile_assets(entries, staging, library, category_ids, store, run_id, tools, rev, recipe, timeout, progress)
+            if recovery and engine == "unity":
+                index["recovery"] = recover_fbx(staging, library, root, probe["selected_file"], only, timeout, progress)
+        else:
+            entries = [issue_entry(engine, source.name, HOLD_MESSAGES[engine])]
+            index["inventory"] = {}
+        install_outputs(entries, library, staging)
+        index["entries"] = entries
+        counts = Counter(entry["status"] for entry in entries)
+        index["summary"] = {status: counts[status] for status in ("READY", "FILE", "HOLD")}
+        if material_preview or engine == "unity-package":
+            index["summary"]["PREVIEW"] = counts["PREVIEW"]
+        dump(library / "asset_index.json", index)
+        library.rename(library_final)
+    try:
+        store.record(run_id, index, library_final, attempts)
+    except (OSError, sqlite3.Error) as exc:
+        progress(f"Library saved. Experience write failed: {error_text(exc)}")
+    progress(" · ".join(f"{status} {count}" for status, count in index["summary"].items()))
+    return library_final, index

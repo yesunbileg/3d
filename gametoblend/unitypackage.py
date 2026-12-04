@@ -1,0 +1,367 @@
+"""Read Unity editor packages and prepare exact GUID/slot mappings for FBX."""
+from collections import Counter, defaultdict
+from pathlib import Path, PurePosixPath
+import math
+import re
+import shutil
+import tarfile
+
+from PIL import Image
+import yaml
+
+from .common import Hold, category, data_hash, dump, error_text, file_hash
+from .materials import material_approximations, plan_material
+
+
+MEMBER = re.compile(r"(?:\./)?([0-9a-fA-F]{32})/(pathname|asset|asset\.meta)")
+TEXTURE_TYPES = {".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".webp"}
+SUPPORT_TYPES = {".fbx": "FBX", ".mat": "Material", ".shader": "Shader"}
+BUILTIN_STANDARD = ("0000000000000000f000000000000000", "46")
+
+
+def unity_yaml(content):
+    text = content.decode("utf-8-sig")
+    text = re.sub(r"(?m)^--- !u!\d+ &-?\d+(?: stripped)?\s*$", "---", text)
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        raise Hold("Unity YAML does not contain one record")
+    return data
+
+
+def properties(value):
+    if isinstance(value, dict):
+        return value
+    result = {}
+    for item in value or []:
+        if not isinstance(item, dict) or len(item) != 1 or result.keys() & item.keys():
+            raise Hold("Malformed or duplicate Unity material property")
+        result.update(item)
+    return result
+
+
+def channels(value, names, default):
+    result = [float(value.get(key, fallback)) for key, fallback in zip(names, default, strict=True)]
+    if not all(math.isfinite(number) for number in result):
+        raise Hold("Non-finite Unity material value")
+    return result
+
+
+def parse_material_list(text):
+    """Keep ordered slots scoped to their source prefab and mesh."""
+    result = {}
+    prefab = mesh = None
+
+    def save(slots):
+        if mesh is None:
+            return
+        key = (prefab, mesh)
+        if key in result and result[key] != slots:
+            raise Hold(f"Conflicting MaterialList entries for {prefab!r} / {mesh!r}")
+        result[key] = slots
+
+    slots = []
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition(":")
+        if key not in {"Prefab Name", "Mesh Name", "Slot"}:
+            continue
+        value = value.strip()
+        if not sep or not value:
+            raise Hold("Incomplete MaterialList entry")
+        if key == "Prefab Name":
+            save(slots)
+            prefab, mesh, slots = value, None, []
+        elif key == "Mesh Name":
+            if prefab is None:
+                raise Hold("MaterialList mesh has no prefab")
+            save(slots)
+            mesh, slots = value, []
+        else:
+            if mesh is None:
+                raise Hold("MaterialList slot has no mesh")
+            # The optional suffix is a hint such as "(Uses custom shader)".
+            name, _, suffix = value.rpartition(" (")
+            slots.append(name if name and suffix.endswith(")") else value)
+    save(slots)
+    return result
+
+
+class PackArchive:
+    def __init__(self, path):
+        self.path = path
+        self.assets = {}
+        self.has_payload = set()
+        seen = set()
+        with tarfile.open(path, mode="r|gz") as archive:
+            for member in archive:
+                parts = MEMBER.fullmatch(member.name)
+                if not parts:
+                    continue
+                guid, field = parts[1].casefold(), parts[2]
+                if not member.isfile() or (guid, field) in seen:
+                    raise Hold(f"Invalid or repeated package member {guid}/{field}")
+                seen.add((guid, field))
+                if field == "pathname":
+                    if member.size > 4096:
+                        raise Hold(f"Invalid pathname length for GUID {guid}")
+                    text = archive.extractfile(member).read().decode("utf-8-sig").strip().replace("\\", "/")
+                    asset = PurePosixPath(text)
+                    if not text or asset.is_absolute() or ".." in asset.parts or "\x00" in text:
+                        raise Hold(f"Invalid package asset path for GUID {guid}")
+                    self.assets[guid] = asset
+                elif field == "asset":
+                    self.has_payload.add(guid)
+
+    def read_assets(self, selected, text_assets, files):
+        # Unity archives can place the GUID payload before its pathname.
+        # A second sequential pass avoids loading the entire archive into RAM.
+        records = {}
+        with tarfile.open(self.path, mode="r|gz") as archive:
+            for member in archive:
+                parts = MEMBER.fullmatch(member.name)
+                if not parts or parts[1].casefold() not in selected or parts[2] == "pathname":
+                    continue
+                guid, field = parts[1].casefold(), parts[2]
+                if not member.isfile():
+                    raise Hold(f"Package member {guid}/{field} ceased to be a file")
+                with archive.extractfile(member) as handle:
+                    if guid in files and field == "asset":
+                        with files[guid].open("wb") as out:
+                            shutil.copyfileobj(handle, out)
+                    elif (field == "asset.meta" or guid in text_assets) and member.size <= 8 * 1024 * 1024:
+                        records.setdefault(guid, {})[field] = handle.read()
+        return records
+
+
+class Materials:
+    def __init__(self, package, relative, records, extracted, stage, index_only, preview):
+        self.package = package
+        self.relative = relative
+        self.records = records
+        self.extracted = extracted
+        self.stage = stage
+        self.index_only = index_only
+        self.preview = preview
+        self.images = {}
+
+    def reference(self, guid, kind):
+        return {"id": self.identity(guid), "guid": guid, "class": kind, "file": self.relative,
+                "asset_path": str(self.package.assets.get(guid, "")), "version": "Unity editor package"}
+
+    def identity(self, guid):
+        return data_hash([self.relative, guid])[:24]
+
+    def texture(self, guid):
+        if guid in self.images:
+            return self.images[guid]
+        path = self.package.assets.get(guid)
+        if path is None or path.suffix.casefold() not in TEXTURE_TYPES or guid not in self.package.has_payload:
+            raise Hold(f"Texture GUID {guid} has no image payload in this package")
+        meta = self.records.get(guid, {}).get("asset.meta")
+        meta = unity_yaml(meta) if meta else {}
+        if str(meta.get("guid", guid)).casefold() != guid:
+            raise Hold(f"Texture metadata GUID disagrees with package GUID {guid}")
+        importer = meta.get("TextureImporter", {})
+        settings = importer.get("textureSettings", {})
+        u = settings.get("wrapU", settings.get("wrapMode", 0))
+        v = settings.get("wrapV", settings.get("wrapMode", 0))
+        if u != v or u not in (0, 1):
+            raise Hold(f"Texture GUID {guid} uses unsupported wrap settings")
+        result = {"id": self.identity(guid), "name": path.stem, "wrap": u,
+                  "filter": settings.get("filterMode", 1), "color_space": int(bool(importer.get("sRGBTexture", 1)))}
+        if not self.index_only:
+            target = self.stage / "images" / f"{self.identity(guid)}.png"
+            target.parent.mkdir(exist_ok=True)
+            with Image.open(self.extracted[guid]) as img:
+                img = img.convert("RGBA")
+                img.save(target, format="PNG")
+                result.update(size=list(img.size), path=target.relative_to(self.stage).as_posix(),
+                              sha256=file_hash(target))
+        self.images[guid] = result
+        return result
+
+    def material_record(self, guid):
+        path = self.package.assets[guid]
+        records = self.records.get(guid, {})
+        if "asset" not in records:
+            raise Hold(f"Material GUID {guid} has no readable .mat payload")
+        obj = unity_yaml(records["asset"]).get("Material")
+        if not isinstance(obj, dict):
+            raise Hold(f"{path} does not contain a Unity Material")
+        return obj
+
+    def material(self, guid, obj, name):
+        shader_ref = obj.get("m_Shader") or {}
+        shader_guid = str(shader_ref.get("guid", "")).casefold()
+        shader_id = str(shader_ref.get("fileID", "0"))
+        shader = f"Unity shader {shader_guid or '(unspecified)'}:{shader_id}"
+        if (shader_guid, shader_id) == BUILTIN_STANDARD:
+            shader = "Standard"
+        elif self.package.assets.get(shader_guid, PurePosixPath()).suffix.casefold() == ".shader":
+            code = self.records.get(shader_guid, {}).get("asset", b"")
+            declaration = re.search(rb'(?m)^\s*Shader\s+"([^"\r\n]+)"', code)
+            if declaration:
+                shader = declaration[1].decode("utf-8")
+        references = {}
+        edges = []
+
+        def link(ref, property_name):
+            references[ref["id"]] = ref
+            edges.append({"from": self.identity(guid), "to": ref["id"], "link": property_name})
+
+        ref = self.reference(shader_guid, "Shader") | {
+            "id": data_hash([self.relative, shader_guid, shader_id, "Shader"])[:24],
+            "file_id": shader_id, "name": shader,
+        }
+        link(ref, "m_Shader")
+        props = obj.get("m_SavedProperties", {})
+        textures = {}
+        for key, slot in properties(props.get("m_TexEnvs")).items():
+            pointer = slot.get("m_Texture") or {}
+            file_id = str(pointer.get("fileID", "0"))
+            reference = {"guid": str(pointer.get("guid", "")).casefold(), "file_id": file_id} if file_id != "0" else None
+            textures[key] = {"reference": reference,
+                             "scale": channels(slot.get("m_Scale", {}), "xy", (1, 1)),
+                             "offset": channels(slot.get("m_Offset", {}), "xy", (0, 0))}
+        colors = {key: channels(value, "rgba", (0, 0, 0, 1))
+                  for key, value in properties(props.get("m_Colors")).items()}
+        floats = {key: float(value) for key, value in properties(props.get("m_Floats")).items()}
+        ints = {key: int(value) for key, value in properties(props.get("m_Ints")).items()}
+        keywords = obj.get("m_ValidKeywords") or obj.get("m_ShaderKeywords") or []
+        images = {}
+
+        def resolve_texture(slot):
+            pointer = textures[slot]["reference"]
+            target = pointer["guid"]
+            image = self.texture(target)
+            images[image["id"]] = image
+            link(self.reference(target, "Texture2D") | {"file_id": pointer["file_id"]}, slot)
+            return {key: value for key, value in textures[slot].items() if key != "reference"} | {"image": image["id"]}
+
+        spec = plan_material(
+            self.identity(guid), name, shader, ref["id"], textures=textures, floats=floats, ints=ints,
+            colors=colors, keywords=keywords.split() if isinstance(keywords, str) else keywords,
+            render_queue=obj.get("m_CustomRenderQueue"), preview=self.preview, resolve_texture=resolve_texture,
+        )
+        return {"spec": spec, "source": self.reference(guid, "Material"),
+                "images": images, "dependencies": references, "edges": edges}
+
+
+def checked_source_files(directory):
+    if directory is None:
+        return []
+    return sorted(path for path in directory.rglob("*")
+                  if not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(directory)
+                  and (path.suffix.casefold() == ".fbx" or path.name.casefold() == "materiallist.txt"))
+
+
+def prepare(root, staging, relative, *, external=None, only=None, index_only=False, preview=False):
+    archive = PackArchive(root / relative)
+    cache = staging / data_hash(relative)[:20]
+    cache.mkdir()
+    raw = cache / "source"
+    raw.mkdir()
+    external_files = checked_source_files(external)
+    external_models = [path for path in external_files if path.suffix.casefold() == ".fbx"]
+    embedded = [(guid, path) for guid, path in archive.assets.items() if path.suffix.casefold() == ".fbx"]
+    lists = [path for path in external_files if path.name.casefold() == "materiallist.txt"]
+    internal_lists = [guid for guid, path in archive.assets.items() if path.name.casefold() == "materiallist.txt"]
+    if len(lists) > 1 or not lists and len(internal_lists) > 1:
+        raise Hold("Multiple MaterialList.txt files. Select the SourceFiles for a single pack.")
+    wanted = {
+        guid for guid, path in archive.assets.items()
+        if path.suffix.casefold() in SUPPORT_TYPES.keys() | TEXTURE_TYPES or guid in internal_lists
+    }
+
+    def selected(label):
+        return not only or only.casefold() in str(label).casefold()
+
+    extracted = {}
+    if not index_only:
+        for guid in wanted:
+            path = archive.assets[guid]
+            suffix = path.suffix.casefold()
+            if suffix in TEXTURE_TYPES or suffix == ".fbx" and not external_models and selected(path):
+                extracted[guid] = raw / (guid + suffix)
+    text_assets = {guid for guid in wanted if archive.assets[guid].suffix.casefold() in {".mat", ".shader"}}
+    records = archive.read_assets(wanted, text_assets | set(internal_lists), extracted)
+    material_text = None
+    list_source = None
+    if lists:
+        material_text = lists[0].read_text(encoding="utf-8-sig")
+        list_source = lists[0].relative_to(external).as_posix()
+    elif internal_lists:
+        guid = internal_lists[0]
+        material_text = records.get(guid, {}).get("asset", b"").decode("utf-8-sig")
+        list_source = str(archive.assets[guid])
+    order = parse_material_list(material_text) if material_text else {}
+    library = defaultdict(list)
+    entries = []
+    converter = Materials(archive, relative, records, extracted, staging, index_only, preview)
+
+    for guid, path in sorted(archive.assets.items()):
+        if path.suffix.casefold() != ".mat":
+            continue
+        ref = converter.reference(guid, "Material")
+        entry = {"id": ref["id"], "name": path.stem, "source": ref, "category": "Objects", "container": [str(path)]}
+        try:
+            obj = converter.material_record(guid)
+            entry["name"] = str(obj.get("m_Name") or path.stem)
+            material = converter.material(guid, obj, entry["name"])
+            library[entry["name"]].append(material)
+            entry.update({"status": "INDEXED", "dependencies": material["dependencies"], "edges": material["edges"],
+                          "material_approximations": material_approximations({guid: material["spec"]})})
+        except (ValueError, KeyError, OSError, AttributeError, TypeError, yaml.YAMLError) as exc:
+            # Keep failed material names in the lookup so duplicates remain ambiguous.
+            library[entry["name"]].append({"error": error_text(exc)})
+            entry.update(status="HOLD", reasons=[error_text(exc)])
+        if selected(path) or selected(entry["name"]):
+            entries.append(entry)
+
+    library_path = cache / "materials.json"
+    if not index_only:
+        dump(library_path, library)
+
+    models = ([(None, PurePosixPath(path.relative_to(external).as_posix()), path) for path in external_models]
+              if external_models else [(guid, path, extracted.get(guid)) for guid, path in embedded])
+    model_names = Counter(path.stem for _, path, _ in models)
+    for guid, path, local in models:
+        if not selected(path):
+            continue
+        ref = converter.reference(guid, "FBX") if guid else {
+            "id": data_hash([relative, "external", str(path)])[:24], "class": "FBX", "file": relative,
+            "asset_path": str(path), "version": "External SourceFiles",
+        }
+        entry = {"id": ref["id"], "name": path.stem, "source": ref, "category": category(str(path)),
+                 "container": [str(path)]}
+        assignments = {mesh: slots for (prefab, mesh), slots in order.items() if prefab == path.stem}
+        if assignments:
+            entry["material_list"] = {"source": list_source, "slots": assignments}
+        if assignments and model_names[path.stem] > 1:
+            entry.update(status="HOLD", reasons=[f"MaterialList prefab {path.stem!r} matches multiple FBX files in this pack"])
+        elif guid and guid not in archive.has_payload:
+            entry.update(status="HOLD", reasons=["FBX GUID has no model payload"])
+        elif index_only:
+            entry["status"] = "INDEXED"
+        elif local and local.is_file():
+            if not guid:
+                copy = raw / (ref["id"] + ".fbx")
+                shutil.copyfile(local, copy)
+                local = copy
+            spec = cache / (ref["id"] + ".json")
+            ref["sha256"] = file_hash(local)
+            flags = {"adapter": "unitypackage-fbx", "explicit_slots": bool(assignments)}
+            dump(spec, {"asset": entry, "fbx": local.relative_to(staging).as_posix(),
+                        "materials": library_path.relative_to(staging).as_posix(), "features": flags})
+            entry.update(status="BUILD", spec=spec.relative_to(staging).as_posix(), features=flags,
+                         preview_reasons=["FBX import with Unity editor material mapping"])
+        else:
+            entry.update(status="HOLD", reasons=["FBX file could not be loaded"])
+        entries.append(entry)
+    if not models:
+        entries.append({"id": data_hash([relative,"models"])[:24], "name": "FBX models", "source": {"file": relative, "class": "FBX"},
+                        "category": "Objects", "status": "HOLD", "reasons": ["Package contains no FBX. Select its SourceFiles folder."]})
+    types = SUPPORT_TYPES | dict.fromkeys(TEXTURE_TYPES, "Texture2D")
+    inventory = Counter(types.get(path.suffix.casefold(), "Other") for path in archive.assets.values())
+    if external_models:
+        inventory["ExternalFBX"] = len(external_models)
+    return entries, inventory
