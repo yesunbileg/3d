@@ -17,6 +17,7 @@ UNITY_TO_BLEND = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1))
 AXES = (0, 2, 1)
 FPS = 30
 TOL = 2e-5
+NORMAL_TOL = 0.0012
 MAX_FRAME = bpy.types.Scene.bl_rna.properties["frame_end"].hard_max
 
 
@@ -57,6 +58,44 @@ def translated_bind(values):
     return converted
 
 
+def source_normals(mesh, values):
+    if len(values) != len(mesh.vertices):
+        raise Hold("Source vertex normal count differs from vertex count")
+    normals = []
+    for value in values:
+        if len(value) != 3 or not all(math.isfinite(v) for v in value):
+            raise Hold("Source vertex normal has invalid components")
+        normal = Vector(axes(value)).normalized()
+        if not all(math.isfinite(v) for v in normal) or normal.length_squared == 0:
+            raise Hold("Source vertex normal has invalid direction")
+        normals.append(normal)
+    return normals
+
+
+def normals_match(mesh, normals):
+    return (mesh.has_custom_normals and len(mesh.corner_normals) == len(mesh.loops)
+            and all(close_flat(corner.vector, normals[loop.vertex_index], tol=NORMAL_TOL)
+                    for loop, corner in zip(mesh.loops, mesh.corner_normals, strict=True)))
+
+
+def set_source_normals(mesh, values):
+    normals = source_normals(mesh, values)
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.normals_split_custom_set_from_vertices([axes(value) for value in values])
+    # Blender 5.1.2 supports a native float corner attribute. Keep the
+    # conventional encoding unless it demonstrably loses source precision.
+    if bpy.app.version >= (5, 1, 2) and not normals_match(mesh, normals):
+        legacy = mesh.attributes.get("custom_normal")
+        if legacy is None or legacy.domain != "CORNER" or legacy.data_type != "INT16_2D":
+            raise Hold("Source vertex normals changed")
+        mesh.attributes.remove(legacy)
+        attr = mesh.attributes.new(name="custom_normal", type="FLOAT_VECTOR", domain="CORNER")
+        attr.data.foreach_set("vector", [v for loop in mesh.loops for v in normals[loop.vertex_index]])
+        mesh.update()
+        if not normals_match(mesh, normals):
+            raise Hold("Source vertex normals changed")
+
+
 def create_mesh(spec):
     mesh = tag(bpy.data.meshes.new(named(spec["name"], spec["id"])), spec["id"], spec["name"])
     mesh.from_pydata([axes(co) for co in spec["vertices"]], [], [face[::-1] for face in spec["faces"]])
@@ -68,8 +107,7 @@ def create_mesh(spec):
         for datum, loop in zip(layer.data, mesh.loops, strict=True):
             datum.uv = coords[loop.vertex_index][:2]
     if spec["normals"]:
-        mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-        mesh.normals_split_custom_set_from_vertices([axes(value) for value in spec["normals"]])
+        set_source_normals(mesh, spec["normals"])
     if spec["colors"]:
         attr = mesh.color_attributes.new(name="UnityColor", type="FLOAT_COLOR", domain="POINT")
         attr.data.foreach_set("color", [v for color in spec["colors"] for v in color])
@@ -1529,9 +1567,7 @@ def validate(spec, destination, catalog):
                 check(all(close_flat(uv.uv, coords[loop.vertex_index][:2])
                           for uv, loop in zip(data.uv_layers[name].data, data.loops, strict=True)), "Source UV values changed")
             if mesh["normals"]:
-                check(data.has_custom_normals and all(
-                    close_flat(loop.vector, Vector(axes(mesh["normals"][data.loops[index].vertex_index])).normalized(), tol=0.0012)
-                    for index, loop in enumerate(data.corner_normals)), "Source vertex normals changed")
+                check(normals_match(data, source_normals(data, mesh["normals"])), "Source vertex normals changed")
             if mesh["colors"]:
                 check(close_flat([color.color for color in data.color_attributes["UnityColor"].data], mesh["colors"]),
                       "Source vertex colors changed")
