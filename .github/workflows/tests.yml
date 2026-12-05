@@ -32,10 +32,24 @@ jobs:
       - name: Install and verify official Blender
         run: |
           archive="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-          curl --fail --show-error --silent --location --retry 3 \
-            "https://download.blender.org/release/Blender5.3/$archive" \
-            --output "$RUNNER_TEMP/$archive"
-          printf '%s  %s\n' "$BLENDER_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          installed_archive="$RUNNER_TEMP/$archive"
+          verified=false
+          for base in \
+            https://mirror.blender.org/release \
+            https://download.blender.org/release \
+            https://mirror.nju.edu.cn/blender/release; do
+            if curl --fail --show-error --silent --location --retry 2 --connect-timeout 15 --max-time 240 \
+              "$base/Blender5.3/$archive" --output "$installed_archive" \
+              && printf '%s  %s\n' "$BLENDER_SHA256" "$installed_archive" | sha256sum --check --strict; then
+              verified=true
+              break
+            fi
+            rm -f -- "$installed_archive"
+          done
+          if [[ "$verified" != true ]]; then
+            echo '::error::No Blender download matched the pinned SHA-256.'
+            exit 1
+          fi
           tar -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
           blender="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64/blender"
           "$blender" --version
