@@ -1,4 +1,5 @@
 """Compiled LODGroups must preserve renderer identity and export only a static preview."""
+import json
 import subprocess
 from math import sqrt
 
@@ -7,7 +8,8 @@ import pytest
 from gametoblend.indexing import source_index
 from gametoblend.isolation import blender_executable
 from gametoblend.learning import METHODS
-from gametoblend.pipeline import run
+from gametoblend.pipeline import install_outputs, run
+from gametoblend.unity import extract
 from tests.fixture import CAB, asset_info, bundle, filled, game_object, material, model, ptr, serialize, transform, vec, version_tree
 
 
@@ -29,6 +31,8 @@ def lod_fixture(tmp_path):
         500: "External LOD Renderer",
         600: "Unordered LOD",
         700: "Unused Unsupported Renderer",
+        800: "Mixed Mesh and Particle LOD",
+        900: "LOD Particle Wrong Owner",
     }
     for base, name in cases.items():
         extra = [base + 90] if base == 700 else []
@@ -54,6 +58,14 @@ def lod_fixture(tmp_path):
                 "m_Materials": [ptr(slot) for slot in slots], "m_LightmapIndex": 65535,
                 "m_LightmapIndexDynamic": 65535,
             })
+        if base in {800, 900}:
+            owner = base + 20
+            objects[base + 22] = ("ParticleSystem", filled(version_tree("ParticleSystem"), {
+                "m_GameObject": ptr(owner), "lengthInSec": 4., "playOnAwake": True,
+            }))
+            objects[base + 23] = ("ParticleSystemRenderer", {
+                "m_GameObject": ptr(owner if base == 800 else base), "m_Enabled": True, "m_Materials": [ptr(41)],
+            })
         second = {300: 9999, 500: 113}.get(base, base + 23)
         objects[base + 2] = ("LODGroup", {
             "m_GameObject": ptr(100 if base == 400 else group_owner), "m_Enabled": base != 200,
@@ -73,6 +85,45 @@ def lod_fixture(tmp_path):
     })
     path.write_bytes(bundle({CAB: (serialize(objects), 4)}))
     return path
+
+
+@pytest.mark.parametrize("index_only", [True, False], ids=["index", "export"])
+def test_effect_lod_holds_but_preserves_source_links(tmp_path, index_only):
+    source = lod_fixture(tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    result = extract(tmp_path, stage, {"unity-native": [source.name]}, selected_file=source.name, index_only=index_only)
+    rows = {row["name"]: row for row in result["entries"]}
+    mixed = rows["Mixed Mesh and Particle LOD"]
+    assert mixed["status"] == "HOLD"
+    assert "spec" not in mixed
+    assert not mixed.get("preview_reasons")
+    group, = mixed["lod_groups"]
+    assert group["source"]["path_id"] == "802" and group["owner"]["path_id"] == "800"
+    assert [level["screen_relative_height"] for level in group["levels"]] == pytest.approx([.6, .2])
+    deps = mixed["dependencies"]
+    effect_id, = group["effect_renderer_ids"]
+    assert deps[effect_id]["path_id"] == "823" and deps[effect_id]["class"] == "ParticleSystemRenderer"
+    assert [level["renderer_pointers"] for level in group["levels"]] == [
+        [[0, "833"], [0, "813"]], [[0, "823"], [0, "0"]],
+    ]
+    assert group["levels"][1]["renderer_ids"] == [effect_id, None]
+    edges = {(deps[edge["from"]]["path_id"], edge["link"], deps[edge["to"]]["path_id"]) for edge in mixed["edges"]}
+    assert {("802", "lod[1].renderer[0]", "823"), ("823", "particle_system", "822")} <= edges
+    assert any("ParticleSystemRenderer PathID 823" in reason and "LODGroup PathID 802" in reason
+               for reason in mixed["reasons"])
+    assert any("Unity simulation for ParticleSystem PathID 822" in reason for reason in mixed["reasons"])
+    wrong = rows["LOD Particle Wrong Owner"]
+    assert wrong["status"] == "HOLD" and "lod_groups" not in wrong
+    assert any("PathID 923 declares GameObject PathID 900" in reason for reason in wrong["reasons"])
+
+    assert rows["Verified LOD"]["status"] == ("SOURCE_PASS" if index_only else "BUILD")
+    if not index_only:
+        final = tmp_path / "library"
+        (final / "HOLD").mkdir(parents=True)
+        install_outputs([mixed], final, stage)
+        assert json.loads((final / mixed["report"]).read_text()) == mixed
+        assert not list(final.rglob("*.blend"))
 
 
 def test_compiled_lod_source_provenance_and_hold(tmp_path):

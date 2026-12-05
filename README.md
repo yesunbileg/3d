@@ -77,6 +77,8 @@ SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-
 
 Unity `LODGroup`-ийн renderer холбоос, түвшний дараалал, дэлгэцийн босго `asset_index.json` болон `.blend`-ийн `unity_lod_groups` талбарт хадгалагдана. Идэвхтэй group-ийн 0-р түвшний renderer анх харагдах бөгөөд бусад түвшний mesh-ийг Outliner-оос нээж засварлаж болно. Unity-ийн камерын шилжилт ба cross-fade баталгаажаагүй тул гаралт `PREVIEW` төлөвтэй байна.
 
+LODGroup нь Particle, Trail эсвэл Line renderer-тэй холбогдсон бол гаралт `HOLD` хэвээр байна. Индекс болон HOLD тайланд холбоотой renderer-ийн PathID, LOD түвшин, дэлгэцийн босгыг хадгална. Unity-ийн effect тоглолт баталгаажаагүй тул `.blend` гаргахгүй.
+
 ## Ойролцоо material
 
 GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ.

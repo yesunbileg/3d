@@ -201,6 +201,7 @@ class Package:
         self.effects = []
         self.lod_components = []
         self.lod_renderers = set()
+        self.lod_effect_owners = {}
         self.animators = []
         self.legacy = []
         self.issues = []
@@ -366,6 +367,7 @@ class Package:
                 except Exception as exc:
                     self.issues.append(f"{obj.m_Name} {kind}: {error_text(exc)}")
             elif kind in EFFECT_RENDERERS:
+                self.lod_effect_owners[self.graph.identity(comp)] = game_object
                 effect = capture_effect(self, game_object, comp, node, components, runtime_controlled)
                 self.effects.append(effect)
                 self.issues.extend(f"{obj.m_Name} {kind} PathID {comp.path_id}: {reason}"
@@ -491,6 +493,7 @@ class Package:
         if not math.isfinite(group.m_Size) or group.m_Size < 0:
             raise Hold(f"Invalid LODGroup size {group.m_Size:g}")
         levels = []
+        effect_ids = set()
         previous = 1.
         for index, level in enumerate(group.m_LODs):
             height = level.screenRelativeHeight
@@ -513,20 +516,28 @@ class Package:
                     raise Hold(f"LOD {index} renderer slot {slot} FileID {pointer.m_FileID} "
                                f"PathID {pointer.m_PathID}: {exc}") from exc
                 # A source LOD pointer can cross Transform branches within the exported root.
-                if self.graph.identity(target) not in self.lod_renderers:
+                uid = self.graph.identity(target)
+                effect_owner = self.lod_effect_owners.get(uid)
+                if effect_owner is not None:
+                    self.require_owner(target, effect_owner)
+                    effect_ids.add(uid)
+                elif uid not in self.lod_renderers:
                     target_ref = self.graph.reference(target)
                     raise Hold(f"LOD {index} renderer slot {slot} points to {target_ref['file']} "
-                               f"{target.type.name} PathID {target.path_id} outside the verified mesh renderers of this asset")
+                               f"{target.type.name} PathID {target.path_id} outside the verified renderers of this asset")
                 ids.append(self.link(reader, f"lod[{index}].renderer[{slot}]", target))
             levels.append({"screen_relative_height": height, "fade_transition_width": width,
                            "fade_mode": level.fadeMode, "renderer_ids": ids, "renderer_pointers": pointers})
-        return {
+        metadata = {
             "source": ref, "owner": self.graph.reference(owner), "transform": node_id,
             "enabled": bool(group.m_Enabled), "local_reference_point": values(group.m_LocalReferencePoint),
             "size": group.m_Size, "fade_mode": group.m_FadeMode, "animate_cross_fading": group.m_AnimateCrossFading,
             "last_lod_is_billboard": group.m_LastLODIsBillboard, "global_illumination_lod": group.m_GlobalIlluminationLOD,
             "levels": levels,
         }
+        if effect_ids:
+            metadata["effect_renderer_ids"] = sorted(effect_ids)
+        return metadata
 
     def lod_previews(self, renderers):
         groups, owners = [], {}
@@ -536,9 +547,18 @@ class Package:
             label = f"{ref['file']} LODGroup PathID {ref['path_id']} on GameObject PathID {owner.path_id}"
             try:
                 group = self.lod_group(reader, owner, node)
+                groups.append(group)
+                if group.get("effect_renderer_ids"):
+                    for uid in group["effect_renderer_ids"]:
+                        target = self.refs[uid]
+                        self.issues.append(
+                            f"{label}: {target['class']} PathID {target['path_id']} in {target['file']} "
+                            "is linked in source, but LOD-controlled effect playback is unsupported"
+                        )
+                    # Preserve the source evidence without treating effects as mesh previews.
+                    continue
                 levels = group["levels"]
                 ids = {uid for level in levels for uid in level["renderer_ids"] if uid is not None}
-                groups.append(group)
                 members.update(ids)
                 if group["enabled"] and levels:
                     for uid in sorted(ids):
@@ -800,6 +820,8 @@ class Package:
             for effect in lights if effect["status"] == "PREVIEW"
         ]
         for group in lod_groups:
+            if group.get("effect_renderer_ids"):
+                continue
             ref = group["source"]
             visibility = ("Static level 0 visibility" if group["enabled"] and group["levels"]
                           else "Source renderer visibility")
