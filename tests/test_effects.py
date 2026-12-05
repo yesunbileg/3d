@@ -58,6 +58,9 @@ def fixture(tmp_path, *, line_enabled=True):
         13: ("ParticleSystem", particle),
         14: ("ParticleSystemRenderer", {
             "m_GameObject": ptr(11), "m_Enabled": True, "m_Materials": [ptr(40), ptr(999), ptr()],
+            "m_RenderMode": 4, "m_MeshDistribution": 1, "m_SortMode": 2, "m_Mesh": ptr(42), "m_MeshWeighting": 0.75,
+            "m_Mesh1": ptr(998), "m_MeshWeighting1": 0.25, "m_Mesh3": ptr(40),
+            "m_Pivot": vec(0.125, 0.25, 0.375),
         }),
         21: ("GameObject", game_object("Fixture Trail Effect", 22, 23)),
         22: ("Transform", transform(21)),
@@ -67,6 +70,7 @@ def fixture(tmp_path, *, line_enabled=True):
         33: ("LineRenderer", world_line),
         40: ("Material", material("Original Effect Finish", (0.375, 0.625, 0.125, 1)) | {"m_Shader": ptr(41)}),
         41: ("Shader", shader),
+        42: ("Mesh", {"m_Name": "Particle Mesh Identity"}),
     }
     src.write_bytes(bundle({CAB: (serialize(objects), 0)}))
     return src
@@ -125,6 +129,36 @@ def test_unity_effect_source_evidence(tmp_path):
     assert effect["source"]["path_id"] == "33"
     assert effect["source_properties"]["world_space"] is True
     assert any("world-space" in reason for reason in effect["reasons"])
+
+
+def test_particle_mesh_renderer_serialized_evidence(tmp_path):
+    # Unit-test only the extraction stage against our synthetic Bundle. The
+    # integration tests below cover the unchanged isolated production pipeline.
+    from gametoblend.unity import extract
+
+    source = fixture(tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    data = extract(source.parent, stage, {"unity-native": [source.name]},
+                   only="Fixture Particle Effect", index_only=True)
+    entry, = data["entries"]
+    assert entry["status"] == "HOLD"
+    effect, = entry["effects"]
+    props = effect["source_properties"]
+    assert props["render_mode"] == 4
+    assert props["mesh_distribution"] == 1 and props["sort_mode"] == 2
+    assert props["pivot"] == [0.125, 0.25, 0.375]
+    meshes = props["renderer_meshes"]
+    assert [slot["slot"] for slot in meshes] == [0, 1, 2, 3]
+    assert meshes[0]["source"]["path_id"] == "42"
+    assert meshes[0]["weight"] == 0.75
+    assert {"from": effect["source"]["id"], "link": "particle_mesh[0]", "to": meshes[0]["source"]["id"]} in entry["edges"]
+    assert any("Unity simulation" in reason for reason in effect["reasons"])
+    assert meshes[1]["pointer"] == {"file_id": 0, "path_id": "998"}
+    assert meshes[1]["weight"] == 0.25
+    assert "Unity PathID 998" in meshes[1]["error"]
+    assert meshes[2]["empty"] and "error" not in meshes[2]
+    assert meshes[3]["pointer"]["path_id"] == "40" and "error" in meshes[3]
 
 
 @pytest.mark.parametrize("recipe", ["pack-images-v1", "pack-all-v1"])

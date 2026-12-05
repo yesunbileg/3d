@@ -101,6 +101,9 @@ for frame, shown in [(1, False), (10, True), (18, False), (25, True), (40, True)
     deps = bpy.context.evaluated_depsgraph_get()
     actual = panel.evaluated_get(deps)
     assert actual.hide_render != shown, (frame, actual.hide_render)
+    activation_driver, = [driver for driver in panel.animation_data.drivers
+                          if driver.data_path != "hide_render"]
+    assert bool(actual.path_resolve(activation_driver.data_path)) == shown, frame
     assert len(actual.data.vertices) == (len(panel.data.vertices) if shown else 0), frame
     assert disabled.evaluated_get(deps).hide_render
     assert not len(disabled.evaluated_get(deps).data.vertices)

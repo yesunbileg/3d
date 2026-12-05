@@ -1,4 +1,6 @@
 """Map Unity material properties to Blender with source slot evidence."""
+import math
+
 from .common import Hold, error_text
 
 
@@ -90,6 +92,19 @@ def plan_material(
     material_id, label, shader, shader_id, *, textures, floats, ints, colors, keywords,
     render_queue, preview, resolve_texture, shader_properties=None,
 ):
+    # Python accepts NaN/Infinity even though they are not portable JSON
+    # and cannot be faithful Blender material parameters. Reject before
+    # resolving textures or marking the material as mapped.
+    for key, value in floats.items():
+        if not math.isfinite(value):
+            raise Hold(f"Material {label!r}: Non-finite material scalar {key!r}")
+    for key, channels in colors.items():
+        if not all(math.isfinite(value) for value in channels):
+            raise Hold(f"Material {label!r}: Non-finite material color {key!r}")
+    for slot, binding in textures.items():
+        for field in ("scale", "offset"):
+            if not all(math.isfinite(value) for value in binding.get(field, ())):
+                raise Hold(f"Material {label!r}: Non-finite material {field} for texture {slot!r}")
     if shader == AO_SHADOW:
         # The source pass blends procedural sphere AO against the scene;
         # a serialized legacy _Color is not an authored surface color.

@@ -163,6 +163,32 @@ def source_material_slots(package, renderer, record):
             record["reasons"].append(f"Material slot {index}: {slot['error']}")
 
 
+def particle_mesh_slots(package, renderer, raw, record):
+    slots = []
+    for index in range(4):
+        suffix = str(index) if index else ""
+        field = f"m_Mesh{suffix}"
+        if field not in raw:
+            continue
+        value = raw[field]
+        slot = {"slot": index, "pointer": {"file_id": value["m_FileID"], "path_id": str(value["m_PathID"])}}
+        weight = f"m_MeshWeighting{suffix}"
+        if weight in raw:
+            slot["weight"] = raw[weight]
+        slots.append(slot)
+        if not value["m_PathID"]:
+            slot["empty"] = True
+            continue
+        try:
+            pointer = getattr(package.graph.get(renderer), field)
+            mesh, _ = package.target(renderer, f"particle_mesh[{index}]", pointer, "Mesh")
+            slot["source"] = package.graph.reference(mesh)
+        except Exception as exc:
+            slot["error"] = error_text(exc)
+            record["reasons"].append(f"Particle mesh slot {index}: {slot['error']}")
+    return slots
+
+
 def static_line_size_and_color(parameters):
     curve = parameters["width_curve"]
     keys = curve["keys"] if curve else []
@@ -273,6 +299,12 @@ def capture_effect(package, game_object, reader, node, components, runtime_contr
                 "min_screen_size": raw.get("m_MinParticleSize"), "max_screen_size": raw.get("m_MaxParticleSize"),
             }
             effect["source_properties"] = properties
+            for name, field in (("mesh_distribution", "m_MeshDistribution"), ("sort_mode", "m_SortMode")):
+                if field in raw:
+                    properties[name] = raw[field]
+            if "m_Pivot" in raw:
+                properties["pivot"] = vector(raw["m_Pivot"], "xyz")
+            properties["renderer_meshes"] = particle_mesh_slots(package, reader, raw, effect)
             systems = [comp for comp in components if comp.type.name == "ParticleSystem"]
             if len(systems) != 1 or graph.resolve(graph.get(systems[0]).m_GameObject, "GameObject") != game_object:
                 raise Hold("Renderer has no unique ParticleSystem on the same GameObject")

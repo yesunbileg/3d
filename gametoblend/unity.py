@@ -6,7 +6,9 @@ from pathlib import Path, PurePosixPath
 from zlib import crc32
 
 import UnityPy
+from PIL import Image
 from UnityPy.enums import TextureFormat
+from UnityPy.enums.MeshTopology import MeshTopology
 from UnityPy.files import SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
 from UnityPy.streams import EndianBinaryReader
@@ -81,8 +83,45 @@ def controller_assets(graph, pointer):
     return None, controller
 
 
+def riff_chunks(data, start, limit):
+    """Yield bounded chunk payload spans; RIFF chunk lengths omit word padding."""
+    while start < limit:
+        if limit - start < 8:
+            raise Hold("WAV contains an incomplete RIFF chunk header")
+        size = int.from_bytes(data[start + 4:start + 8], "little")
+        end = start + 8 + size
+        next_chunk = end + (size & 1)
+        if next_chunk > limit:
+            raise Hold("WAV RIFF chunk extends beyond its containing resource")
+        yield data[start:start + 4], start + 8, end
+        start = next_chunk
+
+
+def validate_wave(data):
+    # Identify an intact original RIFF/WAVE resource; no codec conversion.
+    if int.from_bytes(data[4:8], "little") + 8 != len(data):
+        raise Hold("WAV RIFF length differs from the original resource size")
+    audio_format = waveform = False
+    for kind, start, end in riff_chunks(data, 12, len(data)):
+        if kind == b"fmt ":
+            if audio_format or end - start < 16:
+                raise Hold("WAV has an incomplete or duplicate format chunk")
+            audio_format = True
+        elif kind == b"data" or (kind == b"LIST" and data[start:min(start + 4, end)] == b"wavl"):
+            if not audio_format:
+                raise Hold("WAV waveform data has no preceding format chunk")
+            if kind == b"data":
+                waveform |= end > start
+            else:
+                for sub_kind, sub_start, sub_end in riff_chunks(data, start + 4, end):
+                    waveform |= sub_kind == b"data" and sub_end > sub_start
+    if not waveform:
+        raise Hold("WAV has no populated waveform data chunk")
+
+
 def audio_suffix(data):
     if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        validate_wave(data)
         return ".wav"
     if data.startswith(b"OggS"):
         return ".ogg"
@@ -260,6 +299,23 @@ class Package:
         decoder.process()
         if not decoder.m_Vertices or not item.m_SubMeshes:
             raise Hold("Unity mesh has no vertices or renderable submeshes")
+        # Validate the exact serialized index ranges before UnityPy rounds byte
+        # offsets down or reads a full face beyond a submesh's last index.
+        index_width = 2 if decoder.m_Use16BitIndices else 4
+        buffer_count = len(decoder.m_IndexBuffer) if decoder.m_IndexBuffer is not None else 0
+        for index, submesh in enumerate(item.m_SubMeshes):
+            offset, count = submesh.firstByte, submesh.indexCount
+            label = f"Unity Mesh PathID {reader.path_id} submesh {index}"
+            if offset < 0 or offset % index_width:
+                raise Hold(f"{label} firstByte {offset} is not a valid {index_width}-byte index offset")
+            if count < 0 or offset // index_width + count > buffer_count:
+                raise Hold(f"{label} firstByte {offset} and indexCount {count} exceed the "
+                           f"{buffer_count}-index buffer")
+            if submesh.topology == MeshTopology.Triangles:
+                if count % 3:
+                    raise Hold(f"{label} triangle indexCount {count} is not a multiple of 3")
+            elif decoder.version[0] >= 4 and submesh.topology == MeshTopology.Quads and count % 4:
+                raise Hold(f"{label} quad indexCount {count} is not a multiple of 4")
         # UnityPy rewrites indexCount when decoding triangle strips. Later renderers
         # can refer to this same parsed Mesh, so keep its serialized ranges intact.
         index_counts = [submesh.indexCount for submesh in item.m_SubMeshes]
@@ -1060,6 +1116,62 @@ class UnityCache:
             }
         return self.images[uid]
 
+    def atlas_sprite(self, reader, sprite):
+        """Decode only proven full-size rectangular bindings, without UnityPy pointer fallback."""
+        graph = self.graph
+        atlas_reader = graph.resolve(sprite.m_SpriteAtlas, "SpriteAtlas")
+        atlas = graph.get(atlas_reader)
+        key = sprite.m_RenderDataKey
+        rows = [data for candidate, data in atlas.m_RenderDataMap if candidate == key]
+        if key is None or len(rows) != 1:
+            raise Hold("Sprite render-data key must occur exactly once in its referenced atlas")
+        if atlas.m_PackedSprites and sum(
+            graph.resolve(pointer, "Sprite") is reader for pointer in atlas.m_PackedSprites
+        ) != 1:
+            raise Hold("Sprite membership does not match its referenced atlas")
+        data = rows[0]
+        if atlas.m_IsVariant or data.downscaleMultiplier != 1 or data.secondaryTextures:
+            raise Hold("SpriteAtlas variant, rescale or secondary textures are not supported")
+        # Only packed rectangles, with no rotation or reserved bits beyond mesh type.
+        if (data.settingsRaw & ~64) != 3:
+            raise Hold("SpriteAtlas packing is not a supported unrotated rectangle")
+        for offset in (data.textureRectOffset, data.atlasRectOffset):
+            if offset is not None and (offset.x != 0 or offset.y != 0):
+                raise Hold("Trimmed or offset SpriteAtlas rectangles are not supported")
+        x, y, w, h = values(data.textureRect, ("x", "y", "width", "height"))
+        if (w, h) != (sprite.m_Rect.width, sprite.m_Rect.height) or any(
+            v < 0 or v != int(v) for v in (x, y, w, h)
+        ) or w == 0 or h == 0:
+            raise Hold("SpriteAtlas rectangle is not a full-size integer pixel rectangle")
+        x, y, w, h = map(int, (x, y, w, h))
+
+        def load(pointer):
+            source = graph.resolve(pointer, "Texture2D")
+            info = self.texture(source)
+            path = self.stage / info["path"]
+            if path.suffix != ".png":
+                raise Hold("SpriteAtlas requires a PNG-decodable Texture2D")
+            with Image.open(path) as image:
+                return source, image.copy()
+
+        source, image = load(data.texture)
+        if x + w > image.width or y + h > image.height:
+            raise Hold("SpriteAtlas rectangle extends beyond the declared texture")
+        # Staged Texture2D PNGs are top-down; Unity SpriteAtlas textureRect is bottom-up.
+        box = (x, image.height - y - h, x + w, image.height - y)
+        meta = {
+            "atlas_id": graph.identity(atlas_reader), "texture_id": graph.identity(source),
+            "size": [w, h], "texture_rect": [x, y, w, h],
+        }
+        result = image.crop(box).convert("RGBA")
+        if data.alphaTexture:
+            alpha_source, alpha = load(data.alphaTexture)
+            if alpha.size != image.size:
+                raise Hold("SpriteAtlas separate alpha texture dimensions differ")
+            result.putalpha(alpha.crop(box).convert("RGB").getchannel("R"))
+            meta["alpha_texture_id"] = graph.identity(alpha_source)
+        return result, meta
+
     def export_file(self, reader):
         graph = self.graph
         entry = graph.object_record(reader, scope=FILE_TYPES[reader.type.name])
@@ -1091,11 +1203,13 @@ class UnityCache:
             if not suffix or len(data) < 12:
                 raise Hold("Font has no recognized original font payload")
             meta = {"font_names": item.m_FontNames}
+        elif item.m_SpriteAtlas:
+            image, meta = self.atlas_sprite(reader, item)
         else:
             # UnityPy's SpriteHelper resolves dependencies on its own and its cache keys
             # omit the serialized file identity. Use only explicit unambiguous references.
-            if item.m_SpriteAtlas or item.m_AtlasTags:
-                raise Hold("SpriteAtlas-exported sprites require atlas binding validation")
+            if item.m_AtlasTags:
+                raise Hold("SpriteAtlas tags alone do not identify an unambiguous atlas")
             if any(len(items) > 1 for items in (*graph.serialized.values(), *graph.resources.values())):
                 raise Hold("Sprite has potentially ambiguous serialized or streamed dependencies")
             source = graph.resolve(item.m_RD.texture, "Texture2D")

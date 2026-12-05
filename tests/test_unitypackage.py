@@ -375,3 +375,25 @@ def test_urp_does_not_sample_obsolete_main_texture():
                          resolve_texture=lambda key: pytest.fail(f"Unexpected texture {key}"))
     assert spec["approximation"] is None and spec["base"] is None
     assert spec["roughness"] == 0.5
+
+
+def test_package_overflowing_material_scalar_does_not_poison_material_library(tmp_path):
+    from gametoblend.common import read
+    from gametoblend.unitypackage import prepare
+
+    data = material("Lit Panel", {}, {"_ColorTint": (.6, .7, .8, 1)}, {"_Metallic": .25})
+    damaged = data.replace(b"_Metallic: 0.25", b"_Metallic: 1e309")
+    assert damaged != data
+    archive = pack(tmp_path / "material-overflow.unitypackage", include_list=False,
+                   assets={PANEL: ("Assets/Fixture/PanelSurface.mat", damaged)})
+    stage = tmp_path / "staging"
+    stage.mkdir()
+    entries, _ = prepare(tmp_path, stage, archive.name, preview=True)
+    panel = next(item for item in entries if item["name"] == "Lit Panel")
+    casing = next(item for item in entries if item["name"] == "Casing")
+    assert panel["status"] == "HOLD"
+    assert "Non-finite material scalar '_Metallic'" in panel["reasons"][0]
+    assert casing["status"] == "INDEXED"
+    library_file, = stage.glob("*/materials.json")
+    assert "Infinity" not in library_file.read_text(encoding="utf-8")
+    assert read(library_file)["Casing"][0]["spec"]["metallic"] == .1

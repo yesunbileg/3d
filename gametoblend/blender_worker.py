@@ -897,12 +897,19 @@ def visual_activation_drivers(spec, nodes, render_objects):
             continue
         mod = obj.modifiers.new("Unity Visual Activation", "NODES")
         mod.node_group = group
-        mod[socket] = bool(renderer["enabled"])
+        # Blender 5.3 stores Geometry Nodes inputs as typed RNA socket values.
+        # Earlier releases expose the same inputs as modifier ID properties.
+        if hasattr(mod, "properties"):
+            getattr(mod.properties.inputs, socket).value = bool(renderer["enabled"])
+            socket_path = f"{mod.path_from_id()}.properties.inputs.{socket}.value"
+        else:
+            mod[socket] = bool(renderer["enabled"])
+            socket_path = f'{mod.path_from_id()}["{socket}"]'
         obj["unity_activation_switch"] = True
         if not renderer["component_enabled"] or any(
                 not n["unity_active_self"] for n in chain if n["unity_id"] not in animated):
             continue
-        for prop in ("hide_render", f'modifiers["{mod.name}"]["{socket}"]'):
+        for prop in ("hide_render", socket_path):
             curve = obj.driver_add(prop)
             driver = curve.driver
             driver.type = "SCRIPTED"
