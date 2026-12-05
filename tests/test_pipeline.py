@@ -409,6 +409,7 @@ spaces = [area.spaces.active for screen in bpy.data.screens for area in screen.a
 Path("inspect.json").write_text(json.dumps({
     "alpha": [sample(alpha, value) for value in (128 / 255, 192 / 255, 1)],
     "hdr_pixels": [list(image.pixels[:4]), list(image.pixels[-4:])],
+    "image_packed": bool(image.packed_file),
     "image_path": image.filepath,
     "center": list(spaces[0].region_3d.view_location),
     "pivot": list(root.matrix_world.translation),

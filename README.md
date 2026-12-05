@@ -83,6 +83,8 @@ export GAMETOBLEND_BLENDER=/path/to/blender
 
 GitHub Actions дээр албан ёсны Blender 5.3.0-ийн SHA-256-г шалгасны дараа жишээ fixture-үүдээр тест ажиллуулна. Тестэд тоглоомын эх файл, AssetStudioMod эсвэл AssetRipper шаардахгүй. Bubblewrap ажиллахгүй бол тусгаарлалтгүй үргэлжлүүлэхгүй; Linux runner-ийн user болон network namespace тохиргоог шалгана.
 
+Emission-ийн пиксел, өндөр нарийвчлалтай texture, FPS өөрчлөгдөхөд rig ба нүүрний хөдөлгөөнийг хэмжих тестүүд болон локал тоглоом дээр давтах командуудыг нэг дор оруулав. [Blender дээр эхтэй тулгах заавар](docs/fidelity-audit.md)
+
 [AssetStudioMod](https://github.com/aelurum/AssetStudioMod) · [AssetRipper](https://github.com/AssetRipper/AssetRipper) · [UnityPy](https://github.com/K0lb3/UnityPy)
 
 ## Эх файлын индекс

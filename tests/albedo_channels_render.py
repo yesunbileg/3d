@@ -6,9 +6,18 @@ import sys
 import bpy
 
 
-blend, out, variant = sys.argv[sys.argv.index("--") + 1:]
+blend, out, variant, *options = sys.argv[sys.argv.index("--") + 1:]
 directory = Path(out)
-bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False)
+if options == ["append"]:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    with bpy.data.libraries.load(blend, link=False, assets_only=True) as (source, target):
+        assert "Survey Beacon" in source.collections
+        target.collections = ["Survey Beacon"]
+    collection, = target.collections
+    bpy.context.scene.collection.children.link(collection)
+else:
+    assert options in ([], ["reopen"])
+    bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False, use_scripts=False)
 scene = bpy.context.scene
 material = next(m for m in bpy.data.materials if m.get("unity_name") == "Panel Finish")
 graph = material.node_tree
