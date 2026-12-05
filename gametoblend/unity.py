@@ -14,7 +14,7 @@ from UnityPy.streams import EndianBinaryReader
 from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
 from .effects import EFFECT_RENDERERS, capture_effect
-from .materials import WZ_CORE_WAR, material_approximations, plan_material
+from .materials import WZ_CORE_WAR_SHADERS, material_approximations, plan_material
 from .textures import write_rgba_half
 
 
@@ -291,7 +291,7 @@ class Package:
         shader = self.graph.get(shader_reader)
         name = getattr(shader.m_ParsedForm, "m_Name", None) or shader.m_Name
         shader_properties = None
-        if name == WZ_CORE_WAR:
+        if name in WZ_CORE_WAR_SHADERS:
             props = getattr(getattr(shader.m_ParsedForm, "m_PropInfo", None), "m_Props", None) or []
             shader_properties = {prop.m_Name: prop.m_Type for prop in props}
         properties = material.m_SavedProperties
@@ -1034,6 +1034,37 @@ class UnityCache:
         return entry | {"staged_file": path.relative_to(self.stage).as_posix(), "file_meta": meta, "status": "FILE"}
 
 
+def source_action_evidence(spec):
+    """Summarize successfully bound source actions without asserting playback."""
+    refs = spec["dependencies"]
+    nodes = {node["id"]: node for node in spec["nodes"]}
+    summaries = []
+    for action in spec["actions"]:
+        tracks = []
+        for binding in action["curves"]:
+            uid = binding.get("node") or binding["renderer"]
+            prop = binding["path"]
+            track = {"target": refs[uid], "property": prop}
+            if uid in nodes:
+                track["target_name"] = nodes[uid]["name"]
+            if prop == "activation":
+                track["target_game_object"] = refs[nodes[uid]["game_object"]]
+                keys = []
+                # Repeated identical state samples add no new transition evidence.
+                for time, value, *_ in binding["channels"][0]:
+                    enabled = bool(value)
+                    if not keys or keys[-1][1] != enabled:
+                        keys.append([time, enabled])
+                track["activation_keys"] = keys
+            tracks.append(track)
+        summaries.append({
+            "name": action["name"], "source": refs[action["id"]], "owner": refs[action["owner"]],
+            "encoding": action.get("encoding", "legacy"), "duration": action["duration"],
+            "sample_rate": action["sample_rate"], "wrap": action["wrap"], "bindings": tracks,
+        })
+    return summaries
+
+
 def extract(root, stage, detected, only=None, selected_file=None, *, index_only=False, material_preview=False):
     names = detected["unity-native"] + detected.get("unity-resource", [])
     graph = UnityGraph(root, names)
@@ -1109,6 +1140,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entry = entry | {"preview_reasons": spec["preview_reasons"]}
             clip_ids.update(package.used_clips)
             if package.issues:
+                if spec["actions"]:
+                    entry = entry | {"source_actions": source_action_evidence(spec)}
                 entries.append(entry | {"status": "HOLD", "reasons": sorted(set(package.issues)),
                                         "dependencies": spec["dependencies"], "edges": spec["edges"]})
             elif index_only:

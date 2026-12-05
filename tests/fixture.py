@@ -327,7 +327,7 @@ def make_fixture(path, shader_name="Standard", *, packed_pbr=False, cutout=False
         }),
     }
     images = {100: ("Texture2D", texture)}
-    if shader_name == "Custom/Standalone/WzCoreWar":
+    if shader_name in {"Custom/Standalone/WzCoreWar", "Custom/Standalone/WzCoreWarNoFog"}:
         parsed = next(node for node in shader_tree.m_Children if node.m_Name == "m_ParsedForm")
         info = next(node for node in parsed.m_Children if node.m_Name == "m_PropInfo")
         prop = info.m_Children[0].m_Children[0].m_Children[1]

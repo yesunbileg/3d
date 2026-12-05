@@ -7,7 +7,7 @@ from gametoblend.learning import METHODS
 from gametoblend.pipeline import run
 from tests.fixture import CAB, asset_info, bundle, filled, game_object, material, model, ptr, serialize, transform, version_tree
 
-def activation_fixture(path):
+def activation_fixture(path, *, hold_light=False):
     path.mkdir()
     clip = filled(version_tree("AnimationClip"))
     clip.update(m_Name="Toggle Display", m_SampleRate=30, m_MuscleClipSize=1)
@@ -58,6 +58,9 @@ def activation_fixture(path):
         41: ("Material", material("Display Finish", (.9, .6, .1, 1))),
         200: ("AssetBundle", {"m_Container": [("assets/fixture/display.prefab", asset_info(10))]}),
     }
+    if hold_light:
+        objects[10][1]["m_Component"].append({"component": ptr(50)})
+        objects[50] = ("Light", filled(version_tree("Light"), {"m_GameObject": ptr(10), "m_Enabled": True}))
     (path / "display.bundle").write_bytes(bundle({CAB: (serialize(objects), 4)}))
     return path
 
@@ -108,3 +111,37 @@ assert len(panel.data.vertices) > 0
     assert worker([exe, "--background", "--threads", "2", "--factory-startup", "--disable-autoexec",
                    "--python-exit-code", "90", "--python", script, "--", library / asset["file"]],
                   tmp_path, log, extras=(exe.parent,)) == 0, log.read_text()
+
+
+@pytest.mark.parametrize("index_only", [True, False], ids=["source-index", "hold-report"])
+def test_held_object_retains_bound_activation_evidence(tmp_path, index_only):
+    from gametoblend.common import read
+    from gametoblend.pipeline import install_outputs
+    from gametoblend.unity import extract
+
+    source = activation_fixture(tmp_path / "input", hold_light=True)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    entries = extract(source, stage, {"unity-native": ["display.bundle"]}, only="Toggle Display",
+                      index_only=index_only)["entries"]
+    asset, = [entry for entry in entries if entry["name"] == "Display Fixture"]
+    assert asset["status"] == "HOLD" and "spec" not in asset
+    assert any("Light PathID 50" in reason for reason in asset["reasons"])
+    action, = asset["source_actions"]
+    assert action["name"] == "Toggle Display"
+    assert action["source"]["path_id"] == "22" and action["owner"]["path_id"] == "11"
+    assert action["duration"] == 1 and action["sample_rate"] == 30
+    assert action["encoding"] == "packed" and action["wrap"] == 2
+    bindings = {track["target"]["path_id"]: track for track in action["bindings"]}
+    assert bindings.keys() == {"16", "18"}
+    assert bindings["16"]["property"] == bindings["18"]["property"] == "activation"
+    assert bindings["16"]["target_game_object"]["path_id"] == "15"
+    assert bindings["18"]["target_game_object"]["path_id"] == "17"
+    assert bindings["16"]["activation_keys"] == [[0, False], [.25, True], [1, False]]
+    assert bindings["18"]["activation_keys"] == [[0, True], [.5, False], [.75, True]]
+    assert not list((stage / "specs").iterdir())
+    if not index_only:
+        final = tmp_path / "library"
+        (final / "HOLD").mkdir(parents=True)
+        install_outputs([asset], final, stage)
+        assert read(final / asset["report"])["source_actions"] == asset["source_actions"]

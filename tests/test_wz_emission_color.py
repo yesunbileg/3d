@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+import pytest
 from PIL import Image
 
 from gametoblend.analyzer import analyze
@@ -11,7 +12,8 @@ from gametoblend.unity import extract
 from tests import fixture
 
 
-def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shader", [WZ_CORE_WAR, WZ_CORE_WAR + "NoFog"])
+def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(tmp_path, monkeypatch, shader):
     original_serialize = fixture.serialize
     colors = (
         (242, 22, 45, 255), (55, 146, 165, 128),
@@ -40,7 +42,7 @@ def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(t
         return original_serialize(objects, *args, **kwargs)
 
     monkeypatch.setattr(fixture, "serialize", asymmetric)
-    source = fixture.make_fixture(tmp_path / "input", shader_name=WZ_CORE_WAR)
+    source = fixture.make_fixture(tmp_path / "input", shader_name=shader)
     stage = tmp_path / "stage"
     stage.mkdir()
     entry, = extract(
@@ -53,6 +55,8 @@ def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(t
     assert base == emission and base.endswith("-packed")
     assert panel["approximation"]["base_texture_alpha"] == "not_sampled"
     assert panel["opacity"] is None
+    assert panel["tint"] == [.375, .5, .625, 1]
+    assert panel["emission"]["strength"] == 1.75
     assert panel["approximation"]["emission"]["preview_texture_alpha"] == "not_sampled"
     assert spec["images"][emission]["alpha_mode"] == "CHANNEL_PACKED"
     assert spec["images"][base]["color_space"] == spec["images"][emission]["color_space"] == 1

@@ -86,6 +86,8 @@ Synthetic шалгалт (өөрийн game asset ашиглахгүй):
 
 Unity `Light` компоненттой бол индекс, `HOLD` тайланд эзэн, PathID, төрөл, өнгө, эхийн intensity/range ба идэвхтэй төлвийг хадгална. Unity гэрлийн хүч болон ажиллах үеийн асаах/унтраах төлвийг Blender-тэй тулгаагүй тул гэрлийг хаяж `PASS` гэж тэмдэглэхгүй.
 
+Хөрвүүлэлт өөр шалтгаанаар `HOLD` болсон ч эхтэй нь холбож уншсан Action-уудыг `source_actions` талбараас харж болно. Энэ нь clip болон эзэмшигчийн PathID, хөдөлгөх объектыг, `m_IsActive` төлөв солигдох хугацааг эхээс нь харуулна. Blender эсвэл Unity дээр тоглуулж баталгаажуулсан гэсэн үг биш.
+
 ## Ойролцоо material
 
 GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ. `WzCoreWar`-ийн property төрөл эх shader-ээс батлагдаагүй бол хуучин Standard өнгө, emission-ийг таахгүй, `HOLD` гэж тэмдэглэнэ.

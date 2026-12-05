@@ -23,6 +23,9 @@ ALBEDO_ALPHA_KEYWORD = "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
 URP_LIT = "Universal Render Pipeline/Lit"
 WHITE = (1, 1, 1, 1)
 WZ_CORE_WAR = "Custom/Standalone/WzCoreWar"
+# Do not expand by prefix: blinking, layered and transparent variants
+# require distinct source evidence and do not share this preview contract.
+WZ_CORE_WAR_SHADERS = {WZ_CORE_WAR, WZ_CORE_WAR + "NoFog"}
 WZ_CORE_WAR_PROPERTIES = {
     "_MainTex": 4, "_StandaloneColor": 0, "_EmissivieTexture": 4,
     "_EmisColor": 0, "_EmissiveIntensity": 3,
@@ -82,13 +85,14 @@ def plan_material(
 ):
     supported = shader in SHADERS
     texture_slot, color_slot, unlit = SHADERS.get(shader, (None, None, False))
-    wz_core_war = shader == WZ_CORE_WAR and WZ_CORE_WAR_PROPERTIES.items() <= (shader_properties or {}).items()
+    wz_variant = shader in WZ_CORE_WAR_SHADERS
+    wz_core_war = wz_variant and WZ_CORE_WAR_PROPERTIES.items() <= (shader_properties or {}).items()
     if wz_core_war:
         texture_slot, color_slot = "_MainTex", "_StandaloneColor"
-    elif preview and shader == WZ_CORE_WAR:
+    elif preview and wz_variant:
         # The saved material can contain stale Standard slots. Do not present
         # those as WzCoreWar's color and emission without typed shader evidence.
-        raise Hold(f"Material {label!r}: WzCoreWar preview requires verified shader property declarations")
+        raise Hold(f"Material {label!r}: {shader.rsplit('/', 1)[-1]} preview requires verified shader property declarations")
     active = {key: slot for key, slot in textures.items() if slot["reference"] is not None}
     combined = floats | ints
     reasons = []
