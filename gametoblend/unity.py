@@ -41,6 +41,29 @@ def values(value, names="xyz"):
     return result
 
 
+def one_bone_vertex_weights(mesh, decoder, vertex_count):
+    """Resolve an indices-only Unity OneBone channel, not missing multi-bone weights."""
+    if decoder.m_BoneWeights is not None:
+        return decoder.m_BoneWeights
+    vd = mesh.m_VertexData
+    channels = vd.m_Channels if vd else None
+    compressed = mesh.m_CompressedMesh
+    variable = mesh.m_VariableBoneCountWeights
+    indices = decoder.m_BoneIndices
+    if (decoder.version < (2018, 2) or not channels or len(channels) <= 13
+            or vd.m_VertexCount != vertex_count or not vd.m_DataSize
+            or channels[12].dimension != 0 or channels[13].dimension != 1
+            or channels[13].format != 10  # UInt32; only the verified layout
+            or mesh.m_Skin or (variable and variable.m_Data)
+            or (compressed and (compressed.m_Weights.m_NumItems or compressed.m_BoneIndices.m_NumItems))
+            or not indices or len(indices) != vertex_count
+            or any(len(row) != 1 or not isinstance(row[0], int) for row in indices)):
+        return None
+    # A single authored bone index has normalized influence 1. Unity's
+    # SkinWeights.OneBone format omits the redundant weight component.
+    return [(1.,)] * vertex_count
+
+
 def property_map(pairs):
     return {str(getattr(key, "name", key)): value for key, value in (pairs or [])}
 
@@ -276,7 +299,8 @@ class Package:
             bind.append([values(matrix, [f"e{row}{col}" for col in range(4)]) for row in range(4)])
         variable = item.m_VariableBoneCountWeights
         self.meshes[uid]["skin_data"] = {
-            "bind": bind, "indices": decoder.m_BoneIndices, "weights": decoder.m_BoneWeights,
+            "bind": bind, "indices": decoder.m_BoneIndices,
+            "weights": one_bone_vertex_weights(item, decoder, size),
             "variable_influences": bool(variable and variable.m_Data),
             "bone_hashes": [int(h) & 0xffffffff for h in (item.m_BoneNameHashes or [])],
             "root_hash": int(getattr(item, "m_RootBoneNameHash", 0) or 0) & 0xffffffff,

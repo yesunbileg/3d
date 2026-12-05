@@ -1564,7 +1564,11 @@ def validate(spec, destination, catalog):
     morph_meshes = []
     for node in spec["nodes"]:
         carrier = nodes[node["id"]]
-        check(carrier.parent == nodes.get(node["parent"]) and close_flat(carrier.matrix_local, transform(node)),
+        # Read the authored local basis directly. Blender's evaluated
+        # matrix_local can lose precision when converting from a scaled parent.
+        check(carrier.parent == nodes.get(node["parent"])
+              and close_flat(carrier.matrix_parent_inverse, Matrix.Identity(4))
+              and close_flat(carrier.matrix_basis, transform(node)),
               "Transform, pivot or parent differs from Unity")
         check(carrier.get("unity_active_self") == node["active_self"]
               and carrier.get("unity_active_hierarchy") == node["active"]
