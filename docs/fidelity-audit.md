@@ -6,7 +6,7 @@ Repo-ийн үндсэн хавтсаас ажиллуулна. Тестүүд �
 ./bin/setup
 export GAMETOBLEND_BLENDER=/path/to/blender
 ./bin/gametoblend tools
-.venv/bin/python -m pytest -q -rxX tests/test_albedo_channels.py tests/test_fidelity_audit.py
+.venv/bin/python -m pytest -q tests/test_albedo_channels.py tests/test_fidelity_audit.py
 ```
 
 | Шалгалт | Юуг хэмждэг вэ |
@@ -17,14 +17,14 @@ export GAMETOBLEND_BLENDER=/path/to/blender
 
 Unity Standard ба URP Lit хоёулаа emission map-ийн RGB-г emission өнгөөр үржүүлдэг. `0776c4c` дээр alpha 128-д (90, 21, 106), alpha 0-д (0, 0, 0) хэмжигдсэн. `22ef217` дээр ижил шалгалтаар гурван alpha-д өнгө нь (181, 42, 213) гарсан. [Standard-ийн shader](https://github.com/TwoTailsGames/Unity-Built-in-Shaders/blob/6a63f93bc1f20ce6cd47f981c7494e8328915621/CGIncludes/UnityStandardInput.cginc#L198) · [URP Lit-ийн дуудлага](https://github.com/Unity-Technologies/Graphics/blob/03ca85dffdde4b7bc1d6870074e6f5ff9f0352a3/Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl#L269) · [URP-ийн пиксел уншилт](https://github.com/Unity-Technologies/Graphics/blob/03ca85dffdde4b7bc1d6870074e6f5ff9f0352a3/Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl#L58)
 
-### Засахад бэлэн хоёр тохиолдол
+### RGBAFloat ба RGBA64 нарийвчлал
 
-`22ef217` дээр `RGBAFloat`, `RGBA64` аль аль нь Blender-д хүрэхээс өмнө `HOLD` болсон. `UnityCache.texture`-ийн ердийн зам `texture.image`-ийг дууддаг. UnityPy 1.25.4 нь тус бүрд Pillow-ийн `RGBAF`, `RGBA;16` raw mode-ийг сонгодог. Pillow 13.0.0 энэ хоёр mode-ийг RGBA-д уншихад `ValueError: unknown raw mode for given image mode` гаргасан. `RGBAHalf` нь тусдаа EXR замтай. [Unity texture уншдаг код](../gametoblend/unity.py) · [RGBAHalf бичигч](../gametoblend/textures.py)
+Өмнөх хувилбар UnityPy/Pillow-ийн raw mode дээр алдаа өгч, эдгээр texture Blender-д хүрдэггүй байсан. Шугаман, little-endian, swizzle хийгдээгүй 2D texture-ийн эхний mip-ийг одоо 32 битийн FLOAT OpenEXR болгон pack хийнэ. `RGBAFloat`-ийн сөрөг, 1-ээс их болон half-д тоймлогдох утгууд хадгалагдана. `RGBA64`-ийн 32768 ба 32769 нь Blender-д 0.5000076293945312 ба 0.5000228881835938 гэж тусдаа уншигдана. Өнгө ба alpha тусдаа, файлд дотор нь болон resource-д тусдаа хадгалсан өгөгдлийг шалгана. `RGBAHalf`-ийн өмнөх зам өөрчлөгдөөгүй.
 
-Засварын эхний зорилт нь fixture-д буй шугаман, little-endian 2D texture. `RGBAFloat`-ийн 32 битийн float утгыг, `RGBA64`-ийн 16 битийн суваг тус бүрийг 65535-д хуваасан утгыг Blender-д хадгална. Ердийн тестэд яг дээрх `HOLD` шалтгааныг `XFAIL` гэж тайлагнана. Өөр алдаа гарвал тест унана. Дараах командаар засварын үр дүнг хэмжинэ. Тэнцсэн форматын `xfail` тэмдэглэгээг аваад бүтэн тестээ ажиллуулна.
+Зөвхөн эхний mip-ийг экспортолно. sRGB, stripped mip, platform swizzle, хэмжээ зөрсөн эсвэл NaN/Infinity бүхий эхний mip-ийг таахгүй, `HOLD` гэж мэдээлнэ. Өмнө гаргасан файлд өөрчлөлт оруулахын тулд дахин экспортлоно.
 
 ```bash
-.venv/bin/python -m pytest -q --runxfail tests/test_fidelity_audit.py -k texture_precision
+.venv/bin/python -m pytest -q tests/test_fidelity_audit.py tests/test_texture_precision.py tests/test_rgba64_decode.py
 .venv/bin/python -m pytest -ra
 ```
 
@@ -52,3 +52,10 @@ echo "$audit_dir"
 1. **Объект, материал.** Corn, Pumpkin, Tomato зэрэг текстуртай жишээний эх PathID, mesh-ийн тоо, UV, packed texture, pivot-ийг нээсэн болон Append хийсэн файлд тулгана. Камерын төвийг харагдах mesh-ийн хүрээгээр хэмжинэ. Custom shader-ийн дүрсийг дүгнэхэд ижил камер, гэрэл, өнгөний тохируулгатай Unity-ийн жишиг зураг хэрэгтэй.
 2. **Дүр, нүүр, FBX.** Дүрийн clip, rig-ийн эзэмшигч, яс, blend shape-ийг эхээс нь тогтоож ижил секундэд pose ба нүүрний жинг үзнэ. Native Action-д дээрх FPS үйлдлийг хэрэглэнэ. FBX-ийн хоёр take хоёулаа зөв rig-ийг хөдөлгөж байгааг шалгах тест тусдаа бий. [FBX Append тест](../tests/test_fbx_append_takes.py)
 3. **Гэрэл, сүүдэр, эффект.** Unity-д камер, гэрэл, өнгөний тохиргоо, хугацааг тогтооно. `ShadowsOnly` дээр объект камерын зурагт харагдах эсэх, хүлээн авагч гадаргууд сүүдэр тусах эсэхийг тусад нь хэмжинэ. Particle-д seed, simulation step-ийг тогтоож тоо, байрлал, хэмжээг харьцуулна. Trail-д ижил хөдөлгөөн өгч замын цэг, өргөн, насжилтыг тулгана. Эдгээр runtime харьцуулалтад Unity-ээс авсан жишиг одоогоор шаардлагатай. [Эффектийн одоогийн тест](../tests/test_effects.py) · [Renderer-ийн харагдац](../tests/test_renderer_visibility.py)
+
+
+### Runtime шалгалтын зааг
+
+- `ShadowsOnly`: жижиг Blender 5.3 fixture-ийг нээх болон Collection Append хийхэд Cycles/Eevee дээр caster харагдаагүй мөртлөө сүүдэр үлдсэн. Ижил тохиргоотой Workbench дээр caster харагдсан. Иймээс converter-ийн `HOLD` хэвээр; нэг renderer дээр ажилласныг бүрэн дэмжлэг гэж үзэхгүй.
+- Particle болон Trail-ийн fixture-д source тохиргоо уншигдсан ч хугацаатай particle snapshot, emitter хөдөлгөөн, trail цэгийн түүх bundle-д байхгүй. Иймд аль аль нь `HOLD`; static LineRenderer-ийн ажилладаг зам үүнээс тусдаа.
+- Бодит дүрийн pose/Action болон эдгээр эффектийн Unity–Blender харьцуулалт хийхэд ижил эх, камер, хугацаа болон seed-тэй Unity Editor-ийн reference хэрэгтэй. Blender-ийн reopen/Append шалгалт дангаараа тэр харьцуулалтыг орлохгүй.

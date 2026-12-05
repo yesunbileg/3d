@@ -1,10 +1,11 @@
-"""Write a linear Unity RGBAHalf texture as an OpenEXR scanline image."""
+"""Write supported linear Unity texture data as OpenEXR scanlines."""
 from array import array
 from struct import pack
 
-from UnityPy.enums import BuildTarget
+from UnityPy.enums import BuildTarget, TextureFormat
 
 from .common import Hold
+from .texture_precision import write_rgba_precision_exr
 
 
 def write_rgba_half(path, texture, reader):
@@ -50,3 +51,27 @@ def write_rgba_half(path, texture, reader):
             target.write(pack("<ii", y, row_size))
             for _, component in channel_order:
                 target.write(row[component::4].tobytes())
+
+
+def write_rgba_precision(path, texture, reader):
+    """Check the Unity serialization before using the raw FLOAT EXR route."""
+    texture_format = TextureFormat(texture.m_TextureFormat)
+    label = f"{texture_format.name} Texture2D PathID {reader.path_id}"
+    if (texture.m_ImageCount != 1 or texture.m_TextureDimension != 2 or texture.m_ColorSpace != 0
+            or reader.assets_file.header.endian != "<"
+            or reader.assets_file.target_platform in {BuildTarget.Switch, BuildTarget.XBOX360}
+            or texture.m_PlatformBlob or texture.m_MipsStripped):
+        raise Hold(f"{label} requires a linear, little-endian, unswizzled 2D texture with no stripped mips")
+    mip_count = texture.m_MipCount
+    if mip_count is None and texture.m_MipMap is False:
+        mip_count = 1
+    if mip_count is None:
+        raise Hold(f"{label} requires a declared mip count")
+    payload = texture.get_image_data()
+    if texture.m_CompleteImageSize != len(payload):
+        raise Hold(f"{label} reports {texture.m_CompleteImageSize} payload bytes, found {len(payload)}")
+    try:
+        write_rgba_precision_exr(path, payload, texture.m_Width, texture.m_Height,
+                                 texture_format=texture_format, mip_count=mip_count)
+    except ValueError as exc:
+        raise Hold(f"{label}: {exc}") from exc

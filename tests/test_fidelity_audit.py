@@ -17,26 +17,29 @@ from tests.test_pipeline import read_saved_blend
 NOTE = "Original synthetic UnityFS textures and animation authored for the fidelity audit"
 
 
-class TextureRawModeHold(AssertionError):
-    """The UnityPy/Pillow raw-mode error prevented this texture from reaching Blender."""
-
-
-raw_mode_hold = pytest.mark.xfail(strict=True, raises=TextureRawModeHold,
-                                  reason="UnityPy/Pillow raw mode cannot decode this linear texture")
-
-
-@pytest.mark.parametrize(("texture_format", "layout", "bottom", "top", "divisor"), [
-    (TextureFormat.RGBAHalf, "<4e", (1.25, .5, -.25, 1), (3, .125, .75, 1), 1),
-    pytest.param(TextureFormat.RGBAFloat, "<4f", (1.25, .50006103515625, -.25, 1),
-                 (3.000244140625, .125, .75, 1), 1, marks=raw_mode_hold),
-    pytest.param(TextureFormat.RGBA64, "<4H", (32768, 100, 65534, 65535),
-                 (32769, 101, 65535, 65535), 65535, marks=raw_mode_hold),
-], ids=["rgba-half", "rgba-float", "rgba64"])
+@pytest.mark.parametrize(("texture_format", "layout", "bottom", "top", "divisor", "streamed"), [
+    (TextureFormat.RGBAHalf, "<4e", (1.25, .5, -.25, 1), (3, .125, .75, 1), 1, False),
+    (TextureFormat.RGBAFloat, "<4f", (1.25, .50006103515625, -.25, 0),
+     (3.000244140625, .125, .75, .75), 1, False),
+    (TextureFormat.RGBA64, "<4H", (32768, 100, 65534, 0),
+     (32769, 101, 65535, 32770), 65535, False),
+    (TextureFormat.RGBA64, "<4H", (32768, 100, 65534, 0),
+     (32769, 101, 65535, 32770), 65535, True),
+], ids=["rgba-half", "rgba-float", "rgba64", "rgba64-streamed"])
 def test_texture_precision_after_reopen(tmp_path, monkeypatch, required_blender, texture_format,
-                                       layout, bottom, top, divisor):
-    serialize = fixture.serialize
+                                       layout, bottom, top, divisor, streamed):
+    serialize, bundle = fixture.serialize, fixture.bundle
+    stream_payload = None
+
+    def add_stream(files, *args, **kwargs):
+        if streamed:
+            original, flags = files[fixture.RES]
+            assert stream_payload is not None
+            files = files | {fixture.RES: (original + stream_payload, flags)}
+        return bundle(files, *args, **kwargs)
 
     def replace_texture(objects, *args, **kwargs):
+        nonlocal stream_payload
         if 100 in objects:
             objects = deepcopy(objects)
             texture = objects[100][1]
@@ -44,19 +47,21 @@ def test_texture_precision_after_reopen(tmp_path, monkeypatch, required_blender,
             data = b"".join(struct.pack(layout, *pixel) * half_image for pixel in (bottom, top))
             texture.update({"m_TextureFormat": int(texture_format), "m_CompleteImageSize": len(data),
                             "image data": data})
+            if streamed:
+                stream_payload = data
+                texture["image data"] = b""
+                texture["m_StreamData"] = {"offset": len(fixture.tone()) + half_image * 2 * 4,
+                                           "size": len(data), "path": fixture.RES}
         return serialize(objects, *args, **kwargs)
 
+    monkeypatch.setattr(fixture, "bundle", add_stream)
     monkeypatch.setattr(fixture, "serialize", replace_texture)
     source = fixture.make_fixture(tmp_path / "input", hdr=True)
     library, index = run(source, tmp_path / "out", tmp_path / "history.db", NOTE, only="Survey Beacon")
     asset, = index["entries"]
-    if asset["status"] == "HOLD" and asset.get("reasons") == [
-        "Survey Beacon MeshRenderer: ValueError: unknown raw mode for given image mode"
-    ]:
-        raise TextureRawModeHold(f"{texture_format.name}: {asset['reasons'][0]}")
     assert asset["status"] == "READY", (texture_format.name, asset.get("reasons"))
     probe = read_saved_blend(tmp_path, library / asset["file"])
-    assert probe["image_packed"]
+    assert probe["image_packed"] and Path(probe["image_path"]).suffix == ".exr"
     for pixel, authored in zip(probe["hdr_pixels"], (bottom, top), strict=True):
         assert pixel == pytest.approx([n / divisor for n in authored], abs=1e-7, rel=0), texture_format.name
 

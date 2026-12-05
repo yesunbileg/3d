@@ -19,7 +19,7 @@ from .animation import TRANSFORM_BINDINGS, channel_sample, packed_channels, shap
 from .common import Hold, category, data_hash, dump, error_text, file_hash
 from .effects import EFFECT_RENDERERS, capture_effect
 from .materials import TYPED_PREVIEW_PROPERTIES, UnsupportedAOShadow, material_approximations, plan_material
-from .textures import write_rgba_half
+from .textures import write_rgba_half, write_rgba_precision
 
 
 RENDERERS = {"MeshRenderer", "SkinnedMeshRenderer"}
@@ -1319,6 +1319,10 @@ class UnityCache:
             if texture.m_TextureFormat == TextureFormat.RGBAHalf:
                 path = self.stage / "images" / f"{uid}.exr"
                 write_rgba_half(path, texture, reader)
+                alpha_mode = "CHANNEL_PACKED"
+            elif texture.m_TextureFormat in {TextureFormat.RGBAFloat, TextureFormat.RGBA64}:
+                path = self.stage / "images" / f"{uid}.exr"
+                write_rgba_precision(path, texture, reader)
                 alpha_mode = "CHANNEL_PACKED"
             else:
                 image = texture.image
