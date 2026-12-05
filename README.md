@@ -142,3 +142,9 @@ Blender эхлээд FBX-ийг импортлоод material-уудыг хол�
 | [Unity Asset Extractor](https://github.com/Sunberry95/Unity-Asset-Extractor/tree/85cc7c3b6c83e47a2331fbd32eb22eae9d6cb9b9) | GUID, pathname болон файл гаргах бүтэц. GameToBlend-ийн material node ба Blender QA-д тусдаа хэрэгжүүлэлт ашиглана. |
 
 - PREVIEW material-ийн баталгаажаагүй texture slot-уудыг shader input руу таамгаар холбохгүй. Эхийн pointer-оор олдсон decoded зураг, UV scale/offset, alpha channel-ийг тусдаа unconnected texture node-д pack хийнэ. Олдохгүй slot болон шалтгааныг material approximation-д бүртгэнэ.
+
+## Лиценз
+
+GameToBlend-ийн код, баримт бичиг [MIT лицензтэй](LICENSE). Тусдаа `Source` репо,
+гуравдагч талын тоглоомын asset болон ажиллуулах нэмэлт tool-д энэ лиценз
+хамаарахгүй. Хөрвүүлэх эх файлаа ашиглах, түгээх эрхийг тусад нь шалгана.
