@@ -1,6 +1,6 @@
 """Read Unity editor packages and prepare exact GUID/slot mappings for FBX."""
 from collections import Counter, defaultdict
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import math
 import re
 import shutil
@@ -18,6 +18,13 @@ TEXTURE_TYPES = {".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".web
 SUPPORT_TYPES = {".fbx": "FBX", ".mat": "Material", ".shader": "Shader"}
 BUILTIN_STANDARD = ("0000000000000000f000000000000000", "46")
 MAX_TEXT_BYTES = 8 * 1024 * 1024
+MAX_BUFFERED_TEXT_BYTES = 128 * 1024 * 1024
+MAX_MEMBER_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024
+MAX_TAR_HEADERS = 200_000
+MAX_TAR_METADATA_BYTES = 64 * 1024
+MAX_TAR_TOTAL_METADATA_BYTES = 32 * 1024 * 1024
+MAX_TAR_METADATA_CHAIN = 16
 MAIN_TEXTURE_FILE_ID = "2800000"
 
 
@@ -108,6 +115,43 @@ def parse_material_list(text):
     return result
 
 
+def open_package(path):
+    # An archive-local counter also covers metadata tarfile processes before it
+    # yields members, including empty entries that add nothing to byte budgets.
+    count = metadata_total = consecutive = 0
+    metadata_types = {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                      tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
+
+    class BoundedTarInfo(tarfile.TarInfo):
+        def _proc_member(self, archive):
+            # The stdlib dispatches here before reading extension payloads.
+            nonlocal count, metadata_total, consecutive
+            count += 1
+            if count > MAX_TAR_HEADERS:
+                raise Hold(f"Package exceeds the {MAX_TAR_HEADERS}-header limit")
+            if self.type == tarfile.GNUTYPE_SPARSE:
+                raise Hold("Sparse tar members are not supported in Unity packages")
+            if self.type in metadata_types:
+                if not 0 <= self.size <= MAX_TAR_METADATA_BYTES:
+                    raise Hold(f"Package exceeds the {MAX_TAR_METADATA_BYTES}-byte tar metadata limit")
+                metadata_total += self.size
+                consecutive += 1
+                if metadata_total > MAX_TAR_TOTAL_METADATA_BYTES:
+                    raise Hold(f"Package exceeds the {MAX_TAR_TOTAL_METADATA_BYTES}-byte total tar metadata limit")
+                if consecutive > MAX_TAR_METADATA_CHAIN:
+                    raise Hold(f"Package exceeds the {MAX_TAR_METADATA_CHAIN}-header tar metadata chain limit")
+            else:
+                consecutive = 0
+            return super()._proc_member(archive)
+
+        def _proc_gnusparse_10(self, *_):
+            # PAX sparse 1.0 reads an additional map from the stream before
+            # yielding a member. This private parser hook keeps that read out.
+            raise Hold("Sparse tar members are not supported in Unity packages")
+
+    return tarfile.open(path, mode="r|gz", tarinfo=BoundedTarInfo)
+
+
 class PackArchive:
     def __init__(self, path):
         self.path = path
@@ -115,8 +159,8 @@ class PackArchive:
         self.has_payload = set()
         self.sizes = {}
         seen = set()
-        with tarfile.open(path, mode="r|gz") as archive:
-            for member in archive:
+        with open_package(path) as archive:
+            for member in self.bounded_members(archive):
                 parts = MEMBER.fullmatch(member.name)
                 if not parts:
                     continue
@@ -136,23 +180,48 @@ class PackArchive:
                 elif field == "asset":
                     self.has_payload.add(guid)
 
+    @staticmethod
+    def bounded_members(archive):
+        # Streaming tar still has to pass over unselected member payloads.
+        # Check their sizes before advancing the iterator to the next member.
+        total = 0
+        for member in archive:
+            if member.issparse():
+                raise Hold("Sparse tar members are not supported in Unity packages")
+            if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                raise Hold(f"Package member {member.name!r} has invalid size {member.size} "
+                           f"(maximum: {MAX_MEMBER_BYTES}-byte member payload limit)")
+            total += member.size
+            if total > MAX_ARCHIVE_BYTES:
+                raise Hold(f"Package exceeds the {MAX_ARCHIVE_BYTES}-byte archive payload limit "
+                           f"at member {member.name!r}")
+            yield member
+
     def read_assets(self, selected, text_assets, files):
         # Unity archives can place the GUID payload before its pathname.
         # A second sequential pass avoids loading the entire archive into RAM.
         records = {}
-        with tarfile.open(self.path, mode="r|gz") as archive:
-            for member in archive:
+        text_size = 0
+        seen = set()
+        with open_package(self.path) as archive:
+            for member in self.bounded_members(archive):
                 parts = MEMBER.fullmatch(member.name)
                 if not parts or parts[1].casefold() not in selected or parts[2] == "pathname":
                     continue
                 guid, field = parts[1].casefold(), parts[2]
-                if not member.isfile():
-                    raise Hold(f"Package member {guid}/{field} ceased to be a file")
-                with archive.extractfile(member) as handle:
-                    if guid in files and field == "asset":
-                        with files[guid].open("wb") as out:
-                            shutil.copyfileobj(handle, out)
-                    elif (field == "asset.meta" or guid in text_assets) and member.size <= MAX_TEXT_BYTES:
+                key = guid, field
+                if not member.isfile() or key in seen or self.sizes.get(key) != member.size:
+                    raise Hold(f"Package member {guid}/{field} changed between archive passes")
+                seen.add(key)
+                if guid in files and field == "asset":
+                    with archive.extractfile(member) as handle, files[guid].open("wb") as out:
+                        shutil.copyfileobj(handle, out)
+                elif (field == "asset.meta" or guid in text_assets) and member.size <= MAX_TEXT_BYTES:
+                    text_size += member.size
+                    if text_size > MAX_BUFFERED_TEXT_BYTES:
+                        raise Hold(f"Package exceeds the {MAX_BUFFERED_TEXT_BYTES}-byte buffered text limit "
+                                   f"at {guid}/{field}")
+                    with archive.extractfile(member) as handle:
                         records.setdefault(guid, {})[field] = handle.read()
         return records
 

@@ -1,0 +1,57 @@
+name: GameToBlend tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  blender-roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BLENDER_VERSION: '5.3.0'
+      BLENDER_SHA256: dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux worker and graphics dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap python3-venv \
+            libgl1 libegl1 libgl1-mesa-dri libx11-6 libxi6 libxfixes3 libxrender1 \
+            libxkbcommon0 libsm6 libxxf86vm1
+
+      - name: Install and verify official Blender
+        run: |
+          archive="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://download.blender.org/release/Blender5.3/$archive" \
+            --output "$RUNNER_TEMP/$archive"
+          printf '%s  %s\n' "$BLENDER_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          blender="$RUNNER_TEMP/blender-${BLENDER_VERSION}-linux-x64/blender"
+          "$blender" --version
+          printf 'GAMETOBLEND_BLENDER=%s\n' "$blender" >> "$GITHUB_ENV"
+
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install '.[test]'
+
+      - name: Check production worker isolation
+        run: |
+          if ! .venv/bin/python -m gametoblend tools; then
+            echo '::error::GameToBlend needs a working Bubblewrap runner with user and network namespaces. Check the isolation error above; tests cannot run without the production worker sandbox.'
+            exit 1
+          fi
+
+      - name: Run regression and Blender round-trip tests
+        run: .venv/bin/python -m pytest -ra

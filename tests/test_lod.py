@@ -14,6 +14,18 @@ from gametoblend.unity import extract
 from tests.fixture import CAB, asset_info, bundle, filled, game_object, material, model, ptr, serialize, transform, vec, version_tree
 
 
+@pytest.fixture
+def required_blender():
+    """Require Blender only for the LOD tests that use it."""
+    try:
+        blender = blender_executable()
+    except RuntimeError as exc:
+        pytest.fail(f"Blender is required but was not found; set GAMETOBLEND_BLENDER: {exc}", pytrace=False)
+    if blender is None:
+        pytest.fail("Blender is required but was not found; set GAMETOBLEND_BLENDER.", pytrace=False)
+    return blender
+
+
 def lod_fixture(tmp_path):
     path = tmp_path / "lod.bundle"
     shader = filled(version_tree("Shader"))
@@ -206,7 +218,7 @@ def test_compiled_lod_source_provenance_and_hold(tmp_path):
 
 
 @pytest.mark.parametrize("recipe", list(METHODS))
-def test_compiled_lod_preview_reopen_and_append(tmp_path, recipe):
+def test_compiled_lod_preview_reopen_and_append(tmp_path, recipe, required_blender):
     source = lod_fixture(tmp_path)
     library, index = run(source, tmp_path / "out", tmp_path / "history.sqlite",
                          "Original procedural compiled LOD fixture", recipe=recipe)
@@ -216,12 +228,12 @@ def test_compiled_lod_preview_reopen_and_append(tmp_path, recipe):
         assert row["status"] == "PREVIEW", (name, row.get("reasons"))
         assert {"lod_source_metadata", "lod_static_visibility", "preview_center"} <= set(row["qa"])
         assert (library / row["file"]).is_file()
-    check_round_trip(tmp_path, {name: library / rows[name]["file"]
+    check_round_trip(tmp_path, required_blender, {name: library / rows[name]["file"]
                                 for name in ("Verified LOD", "Disabled LOD Group")})
 
 
 @pytest.mark.parametrize("recipe", list(METHODS))
-def test_synthetic_lod_worker_round_trip(tmp_path, recipe):
+def test_synthetic_lod_worker_round_trip(tmp_path, recipe, required_blender):
     """Call only the Blender worker with our generated fixture, not user assets."""
     source = lod_fixture(tmp_path)
     stage = tmp_path / "worker"
@@ -240,7 +252,7 @@ def test_synthetic_lod_worker_round_trip(tmp_path, recipe):
     (stage / "jobs.json").write_text(json.dumps(jobs))
     worker = Path(__file__).resolve().parents[1] / "gametoblend" / "blender_worker.py"
     result = subprocess.run(
-        [blender_executable(), "--background", "--threads", "2", "--factory-startup",
+        [required_blender, "--background", "--threads", "2", "--factory-startup",
          "--disable-autoexec", "--python-exit-code", "90", "--python", str(worker),
          "--", str(stage), "jobs.json", "outcomes.json"],
         capture_output=True, text=True, timeout=120,
@@ -252,11 +264,11 @@ def test_synthetic_lod_worker_round_trip(tmp_path, recipe):
         assert "error" not in row, row
         assert {"lod_source_metadata", "lod_static_visibility", "preview_center"} <= set(row["checks"])
         assert (stage / row["preview"]).is_file()
-    check_round_trip(tmp_path, {name: stage / outcomes[row["id"]]["file"]
+    check_round_trip(tmp_path, required_blender, {name: stage / outcomes[row["id"]]["file"]
                                 for name, row in controls.items()})
 
 
-def check_round_trip(tmp_path, files):
+def check_round_trip(tmp_path, blender, files):
     sample = tmp_path / "inspect_lod.py"
     sample.write_text(r"""
 import json
@@ -335,7 +347,6 @@ if mode == "reopen":
     print("Saved viewport center", center, "differs from Unity pivot", tuple(root.matrix_world.translation))
 print("LOD round-trip PASS", mode, name)
 """)
-    blender = blender_executable()
     for name, path in files.items():
         for mode in ("reopen", "append"):
             result = subprocess.run(

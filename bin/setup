@@ -29,8 +29,20 @@ HASHES
 tar -xJf "$cache/ripper.tar.xz" -C "$tools/AssetRipper"
 unzip -oq "$cache/studio.zip" -d "$tools/AssetStudioMod"
 chmod +x "$tools/AssetStudioMod/AssetStudioModCLI"
-curl -fsSL --retry 2 https://dot.net/v1/dotnet-install.sh -o "$cache/dotnet-install.sh"
-bash "$cache/dotnet-install.sh" --runtime dotnet --version 10.0.15 --install-dir "$tools/dotnet" --no-path
+(
+    # Pin the exact Microsoft installer verified against the official signed release.
+    # Update the commit and digest together; do not use the moving dot.net/v1 URL.
+    installer_dir=$(mktemp -d "$cache/dotnet-install.XXXXXXXX")
+    trap 'rm -rf -- "$installer_dir"' EXIT
+    curl -fsSL --retry 2 https://raw.githubusercontent.com/dotnet/install-scripts/ee83f9c42135205be4e0503bd472b6f99c9b7d51/src/dotnet-install.sh -o "$installer_dir/dotnet-install.sh"
+    (
+        cd "$installer_dir"
+        sha256sum --strict -c <<'HASHES'
+082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e  dotnet-install.sh
+HASHES
+    )
+    bash "$installer_dir/dotnet-install.sh" --runtime dotnet --version 10.0.15 --install-dir "$tools/dotnet" --no-path
+)
 
 cat > "$tools/assetstudio" <<'STUDIO'
 #!/usr/bin/env bash

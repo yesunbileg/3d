@@ -37,7 +37,7 @@ def parser():
     index.add_argument("--source-files", type=Path, help="Companion SourceFiles for a .unitypackage")
     index.add_argument("--material-preview", action="store_true", help="Include approximate material evidence")
     index.add_argument("--only", help="Filter by asset name or Unity container path")
-    index.add_argument("--timeout", type=int, default=120)
+    index.add_argument("--timeout", type=int, default=120, help="Maximum seconds per background worker")
     convert = cmd.add_parser("run", help="Build and verify a Blender asset library")
     convert.add_argument("source", type=Path)
     convert.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
@@ -79,14 +79,14 @@ def show_tools():
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command in {"index", "run"} and args.timeout < 1:
+            raise ValueError("--timeout must be at least one second")
         if args.command == "analyze":
             print_json(analyze(args.source)[2])
         elif args.command == "index":
             print_json(source_index(args.source, args.only, args.timeout, source_files=args.source_files,
                                     material_preview=args.material_preview))
         elif args.command == "run":
-            if args.timeout < 1:
-                raise ValueError("--timeout must be at least one second")
             path, index = run(
                 args.source, args.output, args.db, args.permission_note, name=args.name,
                 only=args.only, recovery=args.recovery, timeout=args.timeout, material_preview=args.material_preview,

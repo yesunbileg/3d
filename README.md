@@ -2,14 +2,17 @@
 
 Unity-ийн зөвшөөрөлтэй asset-уудыг Blender дээр засварлах сан болгон гаргах локал хэрэгсэл. UnityPy нь эх өгөгдөл болон serialized file + PathID холбоосыг уншина. Blender нь asset бүрийг нэг `.blend` файл болгож, хадгалсан файлаа дахин нээж баталгаажуулна.
 
-## VM дээр эхлэх
+## Linux дээр эхлэх
+
+`/workspace/3d` нь checkout-ийн жишээ зам. Repo-оо өөр хавтсанд татсан бол тэр замаа ашиглана. Тоглоомын эх файлыг repo-оос авахгүй; зөвшөөрөлтэй эхийнхээ замыг локал дээр заана.
 
 ```bash
-cd /workspace/3d
+cd /workspace/3d    # Жишээ: clone хийсэн хавтас
+./bin/setup
 ./bin/gametoblend gui
 ```
 
-GUI-г VM-ийн график терминалаас ажиллуулна. Unity-ийн build-ийн data хавтас эсвэл bundle файл, гаралтын хавтас, ашиглах зөвшөөрлийн тэмдэглэлээ оруул. Хүсвэл asset нэрээр шүүж, AssetStudio FBX экспортыг идэвхжүүл. Гарсан мөр дээр давхар дарахад файл эсвэл тайлан нээгдэнэ.
+GUI-г Linux desktop эсвэл VM-ийн график терминалаас ажиллуулна. Unity-ийн build-ийн data хавтас эсвэл bundle файл, гаралтын хавтас, ашиглах зөвшөөрлийн тэмдэглэлээ оруул. Хүсвэл asset нэрээр шүүж, AssetStudio FBX экспортыг идэвхжүүл. Гарсан мөр дээр давхар дарахад файл эсвэл тайлан нээгдэнэ.
 
 Терминалаас ажиллуулах жишээ.
 
@@ -48,7 +51,7 @@ Asset Browser-ийн thumbnail нь Workbench-ийн geometry болон texture
 - Эх bind pose, bone холбоос, дөрөв хүртэлх жинтэй skin. Дэмжигдсэн Legacy болон packed clip-ийн Transform, blend shape сувгийг эх замаар нь Action-д холбоод тоглуулж шалгана. Blend shape-ийн normal эсвэл tangent delta байвал байрлалын хөрвүүлэлтийг `PREVIEW` гэж тэмдэглэнэ. Bone pointer, bind pose, bone hash, root hash, skin weight/index болон variable influence огт байхгүй боловч blend shape-тай SkinnedMeshRenderer-ийг эхийн shape key, жин ба Action-тай нь, зохиомол armature үүсгэхгүйгээр хөрвүүлнэ. Зөрүүтэй bone evidence нь HOLD.
 - Local-space, Transform дагасан энгийн LineRenderer-ийн өргөн, өнгө, материалыг шалгана. Unity simulation шаардсан particle, хөдөлгөөний түүх шаардсан trail, camera-facing line-ийн эх тохиргоо ба шалтгааныг `HOLD` тайланд хадгална.
 - GameObject-ийн эхийн өөрийн болон удамшсан active төлөв, Renderer-ийн enabled төлөвийг тусдаа хадгалж, дахин нээсэн .blend дээр эхтэй тулгана. Энгийн non-deforming renderer-ийн тогтмол visibility-г viewport болон render-д хадгална. Энгийн static mesh-ийн child GameObject дээрх эхийн CRC-аар батлагдсан binary activation clip нь render visibility болон Geometry Nodes-оор харагдах геометрийг удирдана. Эдгээрийг frame бүрийн өөрчлөлтийн зааг, завсрын утга болон loop дээр дахин нээж шалгана. Unity runtime-ийн бусад activation үйлдэл баталгаажаагүй тул PREVIEW; root, skinned, morph, effect activation болон анхнаасаа харагдах mesh-гүй тохиолдол HOLD хэвээр.
-- Legacy quaternion-ийн unit, same-hemisphere, zero-tangent source curve-ийг Action болгон хадгалж, Blender дээр append хийсний дараа key болон rotation matrix-ийг шалгана. Unity runtime interpolation тусад нь батлагдаагүй тул PREVIEW; sign discontinuity болон nonzero tangent нь HOLD. Root motion, Unity event callback, танигдаагүй animation binding, SpriteAtlas, static batching, эвдэрсэн dependency нь `HOLD`-д орно. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
+- Legacy quaternion-ийн unit, same-hemisphere, zero-tangent source curve-ийг Action болгон хадгалж, Blender дээр append хийсний дараа key болон rotation matrix-ийг шалгана. Unity runtime interpolation тусад нь батлагдаагүй тул PREVIEW; sign discontinuity болон nonzero tangent нь HOLD. Root motion, Unity event callback, танигдаагүй animation binding, static batching, эвдэрсэн dependency нь `HOLD`-д орно. SpriteAtlas-ийн эхийн холбоос, texture болон тайрагдаагүй/эргүүлээгүй бүтэн тэгш өнцөгт хэсэг нь батлагдсан тохиолдолд PNG гарна; бусад atlas хувилбар `HOLD` хэвээр. Unreal, Godot, Source танигдсан тохиолдолд адаптер шаардах тайлан гарна.
 
 SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-ийн шинж, toolchain, аргын үр дүн болон алдааг хадгална. Дараагийн ижил шинжтэй asset дээр өмнө ажилласан аргыг түрүүлж туршина. Production-д ашиглах нэмэлт аргыг шалгахдаа `.venv/bin/python -m tests.qualify` ажиллуулна. Энэ команд бодит Blender round-trip тестээр баталгаажсан аргыг тухайн кодын revision, Blender болон UnityPy хувилбарт бүртгэнэ.
 
@@ -64,9 +67,21 @@ SQLite сан `learning/experience.db` дотор Unity хувилбар, asset-
 
 Энэ жишээ хоёр `.blend`, PNG, WAV болон дутуу texture-тэй нэг `HOLD` тайлан үүсгэнэ. WAV-ийн alias индексэд бүртгэгдэнэ. Жишээ bundle, texture, mesh, motion, audio нь `tests/fixture.py`-ээр үүсдэг.
 
-`./bin/gametoblend tools` нь суусан хэрэгслүүдийг харуулна. VM дээр AssetStudioMod v0.20.0, AssetRipper 2.0.0, UnityPy 1.25.4 болон Blender 4.3.2 ашигласан. AssetRipper-ийг Unity project сэргээх, эх asset-ийг GUI дээр тусад нь шинжлэхэд `/workspace/tools/assetripper` командаар ажиллуулж болно. AssetStudio CLI-ийн командуудыг `/workspace/tools/assetstudio --help` харуулна. Upstream source checkout-ууд `/workspace/tools/src` дотор бий.
+Одоогийн шалгалтын суурь нь **Blender 5.3.0** (Linux x86-64) ба UnityPy 1.25.4. Хуучин Blender хувилбар дээр зарим хөрвүүлэлт ажиллаж болох ч 4.3 буюу 4.3.2-оос эхлээд бүгд дэмжинэ гэсэн баталгаа биш. Blender-ийг `PATH` дээр тавих эсвэл бүтэн замыг `GAMETOBLEND_BLENDER`-ээр заана. `./bin/gametoblend tools` нь суусан хэрэгсэл, Blender хувилбар болон worker-ийн тусгаарлалтыг шалгана.
 
-Шинэ Linux x64 VM дээр Blender 4.3+, bubblewrap, Python, uv суусан үед `./bin/setup --unity-tools` Python dependency болон Unity хэрэгслүүдийг суулгана. Хэрэгслүүдийн байршлыг `GAMETOBLEND_TOOLS` хувьсагчаар, Blender-ийн executable-ийг `GAMETOBLEND_BLENDER` хувьсагчаар зааж болно. Суулгасан CLI нь анхдагч гаралтыг XDG data, history DB-г XDG state хавтаст хадгална.
+Linux x86-64 дээр Python 3.11+, uv, Blender, bubblewrap хэрэгтэй. `./bin/setup` нь Python dependency-г суулгана. AssetStudioMod v0.20.0 (нэмэлт FBX/texture recovery) болон AssetRipper 2.0.0 (Unity project-ийг тусад нь шинжлэх) хэрэгтэй бол `./bin/setup --unity-tools` ажиллуулна. `/workspace/tools` бол VM-ийн жишээ, мөн анхдагч зам; өөр байршлыг `GAMETOBLEND_TOOLS`-оор зааж болно. Жишээ нь `/workspace/tools/assetstudio --help`, `/workspace/tools/assetripper`. Суулгасан CLI нь анхдагч гаралтыг XDG data, history DB-г XDG state хавтаст хадгална.
+
+.unitypackage архивын хязгаар: нэг payload 512 MiB, нийт payload 4 GiB, санах ойд буферлэх текст 128 MiB, нийт tar header 200,000. Tar metadata-д тусдаа хязгаар үйлчилнэ; sparse TAR дэмжихгүй. Хэтэрвэл архивыг хөрвүүлэхгүй, шалтгааныг тайланд гаргана.
+
+### Тест
+
+```bash
+export GAMETOBLEND_BLENDER=/path/to/blender
+./bin/gametoblend tools
+.venv/bin/python -m pytest -ra
+```
+
+GitHub Actions дээр албан ёсны Blender 5.3.0-ийн SHA-256-г шалгасны дараа жишээ fixture-үүдээр тест ажиллуулна. Тестэд тоглоомын эх файл, AssetStudioMod эсвэл AssetRipper шаардахгүй. Bubblewrap ажиллахгүй бол тусгаарлалтгүй үргэлжлүүлэхгүй; Linux runner-ийн user болон network namespace тохиргоог шалгана.
 
 [AssetStudioMod](https://github.com/aelurum/AssetStudioMod) · [AssetRipper](https://github.com/AssetRipper/AssetRipper) · [UnityPy](https://github.com/K0lb3/UnityPy)
 

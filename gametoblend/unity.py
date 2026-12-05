@@ -1,20 +1,21 @@
 """UnityPy adapter. Link source references by serialized file and PathID."""
 import math
 from collections import Counter, defaultdict
-from functools import cached_property
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
+from struct import error as StructError
 from zlib import crc32
 
 import UnityPy
 from PIL import Image
 from UnityPy.enums import TextureFormat
 from UnityPy.enums.MeshTopology import MeshTopology
+from UnityPy.exceptions import TypeTreeError
 from UnityPy.files import SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
 from UnityPy.streams import EndianBinaryReader
 
 from .animation import TRANSFORM_BINDINGS, channel_sample, packed_channels, shape_channels
-from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
+from .common import Hold, category, data_hash, dump, error_text, file_hash
 from .effects import EFFECT_RENDERERS, capture_effect
 from .materials import TYPED_PREVIEW_PROPERTIES, material_approximations, plan_material
 from .textures import write_rgba_half
@@ -29,6 +30,10 @@ UNSUPPORTED_RENDERERS = {
 SELECTABLE_COMPONENTS = RENDERERS | EFFECT_RENDERERS | UNSUPPORTED_RENDERERS | {"Light"}
 FILE_TYPES = {"Texture2D": "Textures", "Sprite": "UI", "Font": "Fonts", "AudioClip": "Audio"}
 UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "TerrainData": "Environments"}
+
+# Best-effort name/dependency discovery skips known input-decoding failures,
+# not arbitrary programming errors; conversion diagnoses the selected roots.
+DISCOVERY_READ_ERRORS = (ValueError, EOFError, StructError, TypeTreeError)
 
 # Unity's packed order IDs are XYZ, XZY, YZX, YXZ, ZXY, ZYX. Blender uses the swapped Y/Z basis.
 PACKED_EULER_MODES = {0: "XZY", 1: "XYZ", 2: "ZYX", 3: "ZXY", 4: "YXZ", 5: "YZX"}
@@ -1063,7 +1068,7 @@ class UnityCache:
                         for clip in graph.get(override).m_Clips or []:
                             pointers.extend((clip.m_OriginalClip, clip.m_OverrideClip))
                     target = "AnimationClip"
-            except Exception:
+            except DISCOVERY_READ_ERRORS:
                 # The selected package's main conversion reports malformed relationships.
                 continue
             for pointer in pointers:
@@ -1316,7 +1321,7 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 try:
                     if selected(graph.object_record(reader)):
                         selection[kind].add(id(reader))
-                except Exception:
+                except DISCOVERY_READ_ERRORS:
                     continue
 
     for reader in readers:
