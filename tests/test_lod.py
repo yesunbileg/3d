@@ -62,9 +62,14 @@ def lod_fixture(tmp_path):
             })
         if base in {800, 900}:
             owner = base + 20
-            objects[base + 22] = ("ParticleSystem", filled(version_tree("ParticleSystem"), {
+            particle = filled(version_tree("ParticleSystem"), {
                 "m_GameObject": ptr(owner), "lengthInSec": 4., "playOnAwake": True,
-            }))
+                "autoRandomSeed": base == 800, "randomSeed": 173, "moveWithTransform": 2,
+                "moveWithCustomTransform": ptr(base + 11), "scalingMode": 1,
+            })
+            particle["InitialModule"]["startSpeed"].update(minMaxState=0, scalar=2.25)
+            particle["InitialModule"]["gravityModifier"].update(minMaxState=0, scalar=.5)
+            objects[base + 22] = ("ParticleSystem", particle)
             objects[base + 23] = ("ParticleSystemRenderer", {
                 "m_GameObject": ptr(owner if base == 800 else base), "m_Enabled": True, "m_Materials": [ptr(41)],
             })
@@ -121,6 +126,13 @@ def test_effect_lod_holds_but_preserves_source_links(tmp_path, index_only):
     assert any("ParticleSystemRenderer PathID 823" in reason and "LODGroup PathID 802" in reason
                for reason in mixed["reasons"])
     assert any("Unity simulation for ParticleSystem PathID 822" in reason for reason in mixed["reasons"])
+    particle_fx, = mixed["effects"]
+    assert particle_fx["source_properties"]["serialized_simulation"] == {
+        "auto_random_seed": True, "random_seed": 173, "move_with_transform": 2,
+        "custom_transform_pointer": [0, "811"], "scaling_mode": 1,
+    }
+    assert particle_fx["source_properties"]["start_speed"] == {"mode": 0, "scalar": 2.25}
+    assert particle_fx["source_properties"]["gravity_modifier"] == {"mode": 0, "scalar": .5}
     trail = rows["Mixed Mesh and Trail LOD"]
     assert trail["status"] == "HOLD" and "spec" not in trail
     trail_group, = trail["lod_groups"]

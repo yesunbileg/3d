@@ -86,8 +86,17 @@ def particle_properties(reader, package):
     emission = raw["EmissionModule"]
     modules = sorted(name for name, module in raw.items()
                      if name.endswith("Module") and isinstance(module, dict) and module.get("enabled"))
+    # Evidence only: serialized settings cannot recover the seed chosen at
+    # runtime when auto-random seeding is enabled, nor the emitter motion.
+    simulation = {name: raw[key] for name, key in (
+        ("auto_random_seed", "autoRandomSeed"), ("random_seed", "randomSeed"),
+        ("move_with_transform", "moveWithTransform"), ("scaling_mode", "scalingMode"),
+    ) if key in raw}
+    if pointer := raw.get("moveWithCustomTransform"):
+        simulation["custom_transform_pointer"] = [pointer["m_FileID"], str(pointer["m_PathID"])]
     result = {
         "particle_system": package.graph.reference(reader),
+        "serialized_simulation": simulation,
         "play_on_awake": raw.get("playOnAwake"),
         "prewarm": raw.get("prewarm"),
         "looping": raw.get("looping"),
@@ -95,6 +104,8 @@ def particle_properties(reader, package):
         "simulation_speed": raw.get("simulationSpeed", raw.get("speed")),
         "start_delay": min_max_curve(raw.get("startDelay")),
         "start_lifetime": min_max_curve(initial.get("startLifetime")),
+        "start_speed": min_max_curve(initial.get("startSpeed")),
+        "gravity_modifier": min_max_curve(initial.get("gravityModifier")),
         "start_size": min_max_curve(initial.get("startSize")),
         "start_color": min_max_gradient(initial["startColor"]),
         "max_particles": initial.get("maxNumParticles"),

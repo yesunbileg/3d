@@ -353,7 +353,8 @@ def verify(collection, mode):
     assert source["path_id"] == "104" and texture.packed_file, (mode, label, source, texture.name)
     assert node["unity_image_id"] == source_id + "-packed"
     assert texture.alpha_mode == "CHANNEL_PACKED" and texture.colorspace_settings.name == "sRGB"
-    assert nodes["Source Base Texture"].image.alpha_mode == "STRAIGHT"
+    assert nodes["Source Base Texture"].image.alpha_mode == "CHANNEL_PACKED"
+    assert not shader.inputs["Alpha"].is_linked
     mapping = nodes["Source Emission UV Transform"]
     assert tuple(mapping.inputs["Scale"].default_value) == (2, 3, 1)
     assert tuple(mapping.inputs["Location"].default_value) == (.125, .25, 0)

@@ -1,4 +1,4 @@
-"""Keep the compiled Wz emission RGB preview independent of source alpha."""
+"""Keep the compiled Wz base and emission RGB previews independent of source alpha."""
 
 from copy import deepcopy
 
@@ -11,7 +11,7 @@ from gametoblend.unity import extract
 from tests import fixture
 
 
-def test_wz_emission_preserves_rgba_srgb_and_has_own_image_identity(tmp_path, monkeypatch):
+def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(tmp_path, monkeypatch):
     original_serialize = fixture.serialize
     colors = (
         (242, 22, 45, 255), (55, 146, 165, 128),
@@ -34,8 +34,7 @@ def test_wz_emission_preserves_rgba_srgb_and_has_own_image_identity(tmp_path, mo
             material = deepcopy(material)
             for slot, texture in material["m_SavedProperties"]["m_TexEnvs"]:
                 if slot == "_MainTex":
-                    # Both roles use the same RGBA source but must not share
-                    # the same Blender image alpha policy.
+                    # Both RGB-only preview roles can share a packed image.
                     texture["m_Texture"] = fixture.ptr(104, 1)
             objects[41] = (kind, material)
         return original_serialize(objects, *args, **kwargs)
@@ -51,12 +50,12 @@ def test_wz_emission_preserves_rgba_srgb_and_has_own_image_identity(tmp_path, mo
     panel, = [mat for mat in spec["materials"].values() if mat["name"] == "Panel Finish"]
     base = panel["base"]["image"]
     emission = panel["emission"]["texture"]["image"]
-    assert emission == f"{base}-packed"
+    assert base == emission and base.endswith("-packed")
+    assert panel["approximation"]["base_texture_alpha"] == "not_sampled"
+    assert panel["opacity"] is None
     assert panel["approximation"]["emission"]["preview_texture_alpha"] == "not_sampled"
-    assert spec["images"][base]["alpha_mode"] == "STRAIGHT"
     assert spec["images"][emission]["alpha_mode"] == "CHANNEL_PACKED"
     assert spec["images"][base]["color_space"] == spec["images"][emission]["color_space"] == 1
-    assert spec["images"][base]["sha256"] == spec["images"][emission]["sha256"]
     with Image.open(stage / spec["images"][emission]["path"]) as decoded:
         assert decoded.mode == "RGBA"
         assert {decoded.getpixel((x, y)) for x in (8, 24) for y in (8, 24)} == set(colors)
@@ -64,8 +63,8 @@ def test_wz_emission_preserves_rgba_srgb_and_has_own_image_identity(tmp_path, mo
         edge["to"] for edge in spec["edges"]
         if edge["link"] in {"_MainTex", "_EmissivieTexture"} and edge["from"] == panel["id"]
     }
-    assert source_ids == {base}
-    assert spec["dependencies"][base]["path_id"] == "104"
+    assert source_ids == {base.removesuffix("-packed")}
+    assert spec["dependencies"][base.removesuffix("-packed")]["path_id"] == "104"
 
 
 def test_standard_emission_keeps_its_existing_color_role():
