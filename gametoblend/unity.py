@@ -11,7 +11,7 @@ from UnityPy.files import SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
 from UnityPy.streams import EndianBinaryReader
 
-from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
+from .animation import TRANSFORM_BINDINGS, channel_sample, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
 from .effects import EFFECT_RENDERERS, capture_effect
 from .materials import TYPED_PREVIEW_PROPERTIES, material_approximations, plan_material
@@ -197,6 +197,7 @@ class Package:
         self.materials = {}
         self.images = {}
         self.actions = []
+        self.held_actions = []
         self.effects = []
         self.lights = []
         self.lod_components = []
@@ -612,7 +613,7 @@ class Package:
                 for reader in (clips[uid] for uid in sorted(clips)):
                     clip_id = self.link(comp, "legacy_clip", reader)
                     self.used_clips.add(clip_id)
-                    self.action(reader, clip_id, node)
+                    self.action(reader, clip_id, node, comp)
             except Exception as exc:
                 self.issues.append(f"Animation: {error_text(exc)}")
 
@@ -638,19 +639,20 @@ class Package:
         for clip_id, clip in takes.items():
             try:
                 if animator.m_HasTransformHierarchy is not False:
-                    self.action(clip, clip_id, root_id)
+                    self.action(clip, clip_id, root_id, component)
             except Exception as exc:
                 source = self.graph.reference(clip)
                 self.issues.append(f"{source['file']} PathID {source['path_id']}: {error_text(exc)}")
 
-    def packed_action(self, clip, clip_id, root_id):
+    def packed_action(self, clip, clip_id, root_id, component=None):
         muscle = clip.m_MuscleClip
         if clip.m_Events:
             raise Hold(f"Clip {clip.m_Name!r} has Unity event callbacks")
         if clip.m_HasGenericRootTransform or clip.m_HasMotionFloatCurves or muscle.m_Mirror:
             raise Hold(f"Clip {clip.m_Name!r} uses root motion, motion float curves, or mirroring")
-        if muscle.m_CycleOffset or (muscle.m_LoopTime and muscle.m_LoopBlend):
-            raise Hold(f"Clip {clip.m_Name!r} uses a loop cycle offset or loop pose blending")
+        if not math.isfinite(muscle.m_CycleOffset):
+            raise Hold(f"Clip {clip.m_Name!r} has a non-finite loop cycle offset")
+        unqualified_loop = muscle.m_CycleOffset or (muscle.m_LoopTime and muscle.m_LoopBlend)
         duration, decoded = packed_channels(clip)
         children = defaultdict(list)
         for uid, node in self.nodes.items():
@@ -726,17 +728,31 @@ class Package:
             targets.add((destination, prop))
             curves.append(binding | {"channels": keys})
             edges.append({"from": clip_id, "link": relation, "to": destination})
-        self.edges.extend(edges)
-        self.actions.append({
+        action = {
             "id": clip_id, "name": clip.m_Name, "owner": root_id, "encoding": "packed",
             "wrap": 2 if muscle.m_LoopTime else 1, "duration": duration,
             "sample_rate": clip.m_SampleRate, "curves": curves,
-        })
+        }
+        if unqualified_loop:
+            # The authored tracks may be provable independently from Unity's
+            # loop correction. Keep the evidence out of the Blender job list.
+            reason = f"Clip {clip.m_Name!r} uses a loop cycle offset or loop pose blending"
+            loop_settings = {"loop_time": bool(muscle.m_LoopTime),
+                             "loop_pose_blend": bool(muscle.m_LoopBlend),
+                             "cycle_offset": muscle.m_CycleOffset}
+            held = action | {"hold_reason": reason, "source_loop_settings": loop_settings}
+            if component is not None:
+                held["owner_component"] = self.graph.identity(component)
+            self.held_actions.append(held)
+            self.edges.extend(edges)
+            raise Hold(reason)
+        self.edges.extend(edges)
+        self.actions.append(action)
 
-    def action(self, reader, clip_id, root_id):
+    def action(self, reader, clip_id, root_id, component=None):
         clip = self.graph.get(reader)
         if not clip.m_Legacy and clip.m_MuscleClipSize:
-            self.packed_action(clip, clip_id, root_id)
+            self.packed_action(clip, clip_id, root_id, component)
             return
         unsupported = (
             "m_CompressedRotationCurves", "m_EulerCurves",
@@ -869,6 +885,8 @@ class Package:
             "dependencies": self.refs, "edges": self.edges, "features": features,
             "preview_reasons": preview_reasons,
         }
+        if self.held_actions:
+            data["held_actions"] = self.held_actions
         if self.effects:
             data["effects"] = self.effects
         if lod_groups:
@@ -1039,8 +1057,9 @@ def source_action_evidence(spec):
     refs = spec["dependencies"]
     nodes = {node["id"]: node for node in spec["nodes"]}
     summaries = []
-    for action in spec["actions"]:
+    for action in [*spec["actions"], *spec.get("held_actions", ())]:
         tracks = []
+        held = "hold_reason" in action
         for binding in action["curves"]:
             uid = binding.get("node") or binding["renderer"]
             prop = binding["path"]
@@ -1056,12 +1075,30 @@ def source_action_evidence(spec):
                     if not keys or keys[-1][1] != enabled:
                         keys.append([time, enabled])
                 track["activation_keys"] = keys
+            if held:
+                samples = []
+                for time in sorted({0., action["duration"] / 2, action["duration"]}):
+                    try:
+                        value = [channel_sample(channel, time) for channel in binding["channels"]]
+                    except ArithmeticError:
+                        break
+                    if not all(map(math.isfinite, value)):
+                        break
+                    samples.append({"time_seconds": time, "value": value})
+                else:
+                    track["authored_samples"] = samples
             tracks.append(track)
-        summaries.append({
+        summary = {
             "name": action["name"], "source": refs[action["id"]], "owner": refs[action["owner"]],
             "encoding": action.get("encoding", "legacy"), "duration": action["duration"],
             "sample_rate": action["sample_rate"], "wrap": action["wrap"], "bindings": tracks,
-        })
+        }
+        if held:
+            summary.update(playback_validation="not_run", hold_reason=action["hold_reason"],
+                           source_loop_settings=action["source_loop_settings"])
+            if action.get("owner_component") in refs:
+                summary["owner_component"] = refs[action["owner_component"]]
+        summaries.append(summary)
     return summaries
 
 
@@ -1140,7 +1177,7 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entry = entry | {"preview_reasons": spec["preview_reasons"]}
             clip_ids.update(package.used_clips)
             if package.issues:
-                if spec["actions"]:
+                if spec["actions"] or spec.get("held_actions"):
                     entry = entry | {"source_actions": source_action_evidence(spec)}
                 entries.append(entry | {"status": "HOLD", "reasons": sorted(set(package.issues)),
                                         "dependencies": spec["dependencies"], "edges": spec["edges"]})

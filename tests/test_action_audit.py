@@ -24,7 +24,7 @@ from tests.fixture import (
 )
 
 
-def packed_door_fixture(path):
+def packed_door_fixture(path, *, unsupported_loop=False, loop_missing_target=False):
     path.mkdir()
 
     def clip(name, angles, loop=False):
@@ -32,6 +32,8 @@ def packed_door_fixture(path):
         data.update(m_Name=name, m_SampleRate=30, m_MuscleClipSize=1)
         muscle = data["m_MuscleClip"]
         muscle.update(m_StopTime=(len(angles) - 1) / 2, m_LoopTime=loop)
+        if loop and unsupported_loop:
+            muscle.update(m_LoopBlend=True, m_CycleOffset=.25)
         muscle["m_Clip"]["data"]["m_DenseClip"].update(
             m_CurveCount=3,
             m_FrameCount=len(angles),
@@ -39,7 +41,8 @@ def packed_door_fixture(path):
             m_SampleArray=[channel for angle in angles for channel in (0., angle, 0.)],
         )
         data["m_ClipBindingConstant"]["genericBindings"] = [{
-            "path": crc32(b"Hinge"), "attribute": 4, "script": ptr(), "typeID": 4,
+            "path": crc32(b"Missing Hinge" if loop and loop_missing_target else b"Hinge"),
+            "attribute": 4, "script": ptr(), "typeID": 4,
             "customType": 4, "isPPtrCurve": 0,
         }]
         return data
