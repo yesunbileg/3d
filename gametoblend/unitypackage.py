@@ -1,6 +1,7 @@
 """Read Unity editor packages and prepare exact GUID/slot mappings for FBX."""
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
+import hashlib
 import math
 import re
 import shutil
@@ -197,7 +198,7 @@ class PackArchive:
                            f"at member {member.name!r}")
             yield member
 
-    def read_assets(self, selected, text_assets, files):
+    def read_assets(self, selected, text_assets, files, *, digests=None):
         # Unity archives can place the GUID payload before its pathname.
         # A second sequential pass avoids loading the entire archive into RAM.
         records = {}
@@ -216,6 +217,11 @@ class PackArchive:
                 if guid in files and field == "asset":
                     with archive.extractfile(member) as handle, files[guid].open("wb") as out:
                         shutil.copyfileobj(handle, out)
+                    if digests is not None and guid in digests:
+                        digests[guid] = file_hash(files[guid])
+                elif field == "asset" and digests is not None and guid in digests:
+                    with archive.extractfile(member) as handle:
+                        digests[guid] = hashlib.file_digest(handle, "sha256").hexdigest()
                 elif (field == "asset.meta" or guid in text_assets) and member.size <= MAX_TEXT_BYTES:
                     text_size += member.size
                     if text_size > MAX_BUFFERED_TEXT_BYTES:
@@ -387,7 +393,7 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
     embedded = [(guid, path) for guid, path in archive.assets.items() if path.suffix.casefold() == ".fbx"]
     lists = [path for path in external_files if path.name.casefold() == "materiallist.txt"]
     internal_lists = [guid for guid, path in archive.assets.items() if path.name.casefold() == "materiallist.txt"]
-    if len(lists) > 1 or not lists and len(internal_lists) > 1:
+    if len(lists) > 1 or (embedded or not lists) and len(internal_lists) > 1:
         raise Hold("Multiple MaterialList.txt files. Select the SourceFiles for a single pack.")
     wanted = {
         guid for guid, path in archive.assets.items()
@@ -397,29 +403,55 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
     def selected(label):
         return not only or only.casefold() in str(label).casefold()
 
+    model_groups = defaultdict(list)
+    for guid, path in sorted(embedded):
+        model_groups[path.stem.casefold()].append((guid, path, None))
+    for local in external_models:
+        path = PurePosixPath(local.relative_to(external).as_posix())
+        model_groups[path.stem.casefold()].append((None, path, local))
+    model_groups = {name: sources for name, sources in model_groups.items()
+                    if any(selected(path) for _, path, _ in sources)}
+    # An archive may declare a model pathname without actually shipping its
+    # payload. Report that separately rather than calling a real sidecar a conflict.
+    missing_models = {model for sources in model_groups.values() for model in sources
+                      if model[0] and model[0] not in archive.has_payload}
+    model_groups = {name: [model for model in sources if model not in missing_models]
+                    for name, sources in model_groups.items()}
+    candidate_guids = {guid for sources in model_groups.values() for guid, _, _ in sources if guid}
+    # A single exact embedded/companion pair can be deduplicated without
+    # guessing which model a short MaterialList prefab name belongs to.
+    digests = {sources[0][0]: None for sources in model_groups.values()
+               if len(sources) == 2 and sources[0][0] and not sources[1][0]}
+
     extracted = {}
     if not index_only:
         for guid in wanted:
             path = archive.assets[guid]
             suffix = path.suffix.casefold()
-            if suffix in TEXTURE_TYPES or suffix == ".fbx" and not external_models and selected(path):
+            if suffix in TEXTURE_TYPES or suffix == ".fbx" and guid in candidate_guids:
                 extracted[guid] = raw / (guid + suffix)
     text_assets = {guid for guid in wanted if archive.assets[guid].suffix.casefold() in {".mat", ".shader"}}
-    records = archive.read_assets(wanted, text_assets | set(internal_lists), extracted)
-    material_text = None
-    list_source = None
+    records = archive.read_assets(wanted, text_assets | set(internal_lists), extracted, digests=digests)
+    def checked_material_order(text, source):
+        order = parse_material_list(text)
+        if not order:
+            raise Hold(f"MaterialList {source} contains no prefab and mesh slot declarations")
+        return source, order
+
+    external_order = internal_order = None
     if lists:
         if lists[0].stat().st_size > MAX_TEXT_BYTES:
             raise Hold(f"MaterialList {lists[0].name} exceeds the {MAX_TEXT_BYTES}-byte text limit")
-        material_text = lists[0].read_text(encoding="utf-8-sig")
-        list_source = lists[0].relative_to(external).as_posix()
-    elif internal_lists:
+        external_order = checked_material_order(lists[0].read_text(encoding="utf-8-sig"),
+                                                lists[0].relative_to(external).as_posix())
+    if internal_lists and (embedded or not lists):
         guid = internal_lists[0]
-        material_text = archive.require_text(records, guid, "asset").decode("utf-8-sig")
-        list_source = str(archive.assets[guid])
-    order = parse_material_list(material_text) if material_text is not None else {}
-    if list_source and not order:
-        raise Hold(f"MaterialList {list_source} contains no prefab and mesh slot declarations")
+        internal_order = checked_material_order(archive.require_text(records, guid, "asset").decode("utf-8-sig"),
+                                                str(archive.assets[guid]))
+    model_orders = {
+        True: internal_order or external_order or (None, {}),
+        False: external_order or internal_order or (None, {}),
+    }
     library = defaultdict(list)
     entries = []
     converter = Materials(archive, relative, records, extracted, staging, index_only, preview)
@@ -465,25 +497,63 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
     if not index_only:
         dump(library_path, library)
 
-    models = ([(None, PurePosixPath(path.relative_to(external).as_posix()), path) for path in external_models]
-              if external_models else [(guid, path, extracted.get(guid)) for guid, path in embedded])
-    model_names = Counter(path.stem for _, path, _ in models)
-    for guid, path, local in models:
-        if not selected(path):
-            continue
-        ref = converter.reference(guid, "FBX") if guid else {
+    def model_ref(guid, path):
+        return converter.reference(guid, "FBX") if guid else {
             "id": data_hash([relative, "external", str(path)])[:24], "class": "FBX", "file": relative,
             "asset_path": str(path), "version": "External SourceFiles",
         }
+
+    def material_assignments(guid, path):
+        _, order = model_orders[bool(guid)]
+        return {mesh: slots for (prefab, mesh), slots in order.items() if prefab == path.stem}
+
+    models, rejected, aliases = sorted(missing_models), {}, {}
+    for name, sources in model_groups.items():
+        if len(sources) <= 1:
+            models.extend(sources)
+            continue
+        locations = ", ".join(f"{'package' if guid else 'SourceFiles'}:{path}" for guid, path, _ in sources)
+        reason = f"Normalized prefab name {name!r} matches multiple FBX files in this pack: {locations}"
+        guid, path, _ = sources[0]
+        if guid in digests:
+            _, external_path, external_local = sources[1]
+            digest = digests[guid]
+            try:
+                if external_local.stat().st_size > MAX_MEMBER_BYTES:
+                    raise Hold(f"External FBX exceeds the {MAX_MEMBER_BYTES}-byte comparison limit")
+                external_digest = file_hash(external_local)
+            except (OSError, ValueError) as exc:
+                reason += f"; could not compare payloads: {error_text(exc)}"
+            else:
+                if digest is None:
+                    reason += "; could not verify the embedded FBX payload"
+                elif digest != external_digest:
+                    reason += "; embedded and companion FBX have different bytes"
+                elif material_assignments(guid, path) != material_assignments(None, external_path):
+                    reason += "; exact bytes but different MaterialList assignments"
+                else:
+                    models.append(sources[0])
+                    aliases[guid] = model_ref(None, external_path) | {"sha256": external_digest}
+                    continue
+        rejected[name] = reason
+        models.extend(sources)
+
+    for guid, path, local in models:
+        ref = model_ref(guid, path)
         entry = {"id": ref["id"], "name": path.stem, "source": ref, "category": category(str(path)),
                  "container": [str(path)]}
-        assignments = {mesh: slots for (prefab, mesh), slots in order.items() if prefab == path.stem}
+        if guid in aliases:
+            ref["sha256"] = digests[guid]
+            entry["source_aliases"] = [aliases[guid]]
+        if guid:
+            local = extracted.get(guid)
+        assignments = material_assignments(guid, path)
         if assignments:
-            entry["material_list"] = {"source": list_source, "slots": assignments}
-        if assignments and model_names[path.stem] > 1:
-            entry.update(status="HOLD", reasons=[f"MaterialList prefab {path.stem!r} matches multiple FBX files in this pack"])
-        elif guid and guid not in archive.has_payload:
+            entry["material_list"] = {"source": model_orders[bool(guid)][0], "slots": assignments}
+        if guid and guid not in archive.has_payload:
             entry.update(status="HOLD", reasons=["FBX GUID has no model payload"])
+        elif reason := rejected.get(path.stem.casefold()):
+            entry.update(status="HOLD", reasons=[reason])
         elif index_only:
             entry["status"] = "INDEXED"
         elif local and local.is_file():
@@ -501,7 +571,7 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
         else:
             entry.update(status="HOLD", reasons=["FBX file could not be loaded"])
         entries.append(entry)
-    if not models:
+    if not (embedded or external_models):
         entries.append({"id": data_hash([relative,"models"])[:24], "name": "FBX models", "source": {"file": relative, "class": "FBX"},
                         "category": "Objects", "status": "HOLD", "reasons": ["Package contains no FBX. Select its SourceFiles folder."]})
     types = SUPPORT_TYPES | dict.fromkeys(TEXTURE_TYPES, "Texture2D")

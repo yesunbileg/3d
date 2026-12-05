@@ -12,6 +12,7 @@ from UnityPy.enums.MeshTopology import MeshTopology
 from UnityPy.exceptions import TypeTreeError
 from UnityPy.files import BundleFile, SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
+from UnityPy.helpers.PackedBitVector import unpack_floats
 from UnityPy.streams import EndianBinaryReader
 
 from .animation import TRANSFORM_BINDINGS, channel_sample, packed_channels, shape_channels
@@ -36,6 +37,7 @@ UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "Terra
 DISCOVERY_READ_ERRORS = (ValueError, EOFError, StructError, TypeTreeError)
 STREAMED_SCENE_MARKER = "m_IsStreamedSceneAssetBundle"
 STREAMED_SCENE_CODE = "unsupported_unity_streamed_scene"
+SHADOWS_ONLY = 3  # UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
 
 # Unity's packed order IDs are XYZ, XZY, YZX, YXZ, ZXY, ZYX. Blender uses the swapped Y/Z basis.
 PACKED_EULER_MODES = {0: "XZY", 1: "XYZ", 2: "ZYX", 3: "ZXY", 4: "YXZ", 5: "YZX"}
@@ -297,6 +299,73 @@ class UnityGraph:
         }
 
 
+def packed_mesh_uvs(mesh, path_id):
+    """Decode Unity's flattened channel-major UV storage without losing channel offsets."""
+    compressed = mesh.m_CompressedMesh
+    packed = compressed.m_UV if compressed else None
+    if not packed or not packed.m_NumItems:
+        return {}
+    packed_vertices = compressed.m_Vertices.m_NumItems
+    count = packed_vertices // 3 if packed_vertices else mesh.m_VertexData.m_VertexCount
+    label = f"Unity Mesh PathID {path_id} packed UV"
+    if count <= 0 or packed_vertices % 3:
+        raise Hold(f"{label}: invalid vertex count")
+    info = compressed.m_UVInfo or 0
+    dims = {}
+    if info:
+        for index in range(8):
+            bits = (info >> (4 * index)) & 0xf
+            if bits & 8:
+                raise Hold(f"{label}{index}: unsupported packed UV flag 0x{bits:x}")
+            if bits & 4:
+                dims[f"UV{index}"] = (bits & 3) + 1
+    elif packed.m_NumItems in {count * 2, count * 4}:
+        dims = {f"UV{index}": 2 for index in range(packed.m_NumItems // (count * 2))}
+    claimed_count = sum(dims.values()) * count
+    channels = ", ".join(dims) or "unknown channels"
+    if not dims or packed.m_NumItems != claimed_count:
+        raise Hold(f"{label} ({channels}): {packed.m_NumItems} items do not match the declared channels")
+    bits = packed.m_BitSize
+    if (bits is None or not 0 <= bits <= 32 or claimed_count * bits > len(packed.m_Data) * 8
+            or not all(v is not None and math.isfinite(v) for v in (packed.m_Start, packed.m_Range))):
+        raise Hold(f"{label} ({channels}): invalid encoded UV values or truncated payload")
+    uvs, cursor = {}, 0
+    for channel, dimension in dims.items():
+        length = count * dimension
+        uvs[channel] = unpack_floats(packed, cursor, length, shape=(dimension,))
+        # UnityPy 1.25.4 replaces this cursor with length (rather than adding it).
+        cursor += length
+    return uvs
+
+
+def verified_mesh_uvs(mesh, decoder, packed, count, path_id):
+    unpacked = {f"UV{i}": getattr(decoder, f"m_UV{i}") for i in range(8)}
+    unpacked = {name: coords for name, coords in unpacked.items() if coords is not None} | packed
+    if decoder.version[0] >= 2018:
+        # UnityPy's channel indices 4–11 correspond to TEXCOORD0–7.
+        channels = mesh.m_VertexData.m_Channels or ()
+        for index, channel in enumerate(channels[4:12]):
+            name = f"UV{index}"
+            dimension = channel.dimension & 0xf
+            if dimension and name not in packed:
+                coords = unpacked.get(name)
+                if not coords or any(len(row) != dimension for row in coords):
+                    raise Hold(f"Unity Mesh PathID {path_id} {name}: declared {dimension} components "
+                               "but source UV data could not be decoded")
+    for name, coords in unpacked.items():
+        label = f"Unity Mesh PathID {path_id} {name}"
+        if len(coords) != count:
+            raise Hold(f"{label}: UV count differs from the vertex count")
+        dimension = len(coords[0])
+        if dimension not in {2, 3, 4}:
+            raise Hold(f"{label}: {dimension} components cannot be represented as a Blender UV layer")
+        if any(len(row) != dimension for row in coords):
+            raise Hold(f"{label}: inconsistent UV component counts")
+        if any(not math.isfinite(v) for row in coords for v in row):
+            raise Hold(f"{label}: non-finite UV value")
+    return unpacked
+
+
 class Package:
     def __init__(self, graph, cache, entry):
         self.graph = graph
@@ -349,6 +418,7 @@ class Package:
         if uid in self.cache.mesh_streams:
             self.refs[uid]["stream"] = self.cache.mesh_streams[uid]
         decoder = MeshHandler(item, endianess=reader.assets_file.header.endian)
+        packed_uvs = packed_mesh_uvs(item, reader.path_id)
         decoder.process()
         if not decoder.m_Vertices or not item.m_SubMeshes:
             raise Hold("Unity mesh has no vertices or renderable submeshes")
@@ -391,16 +461,15 @@ class Package:
             raise Hold("Unity mesh has no faces")
         if any(len(layer) != size for layer in (
             decoder.m_Normals, decoder.m_Colors, decoder.m_Tangents,
-            *(getattr(decoder, f"m_UV{index}") for index in range(8)),
         ) if layer is not None):
             raise Hold("Mesh attribute length differs from the vertex count")
+        uvs = verified_mesh_uvs(item, decoder, packed_uvs, size, reader.path_id)
         self.meshes[uid] = {
             "id": uid, "name": item.m_Name, "vertices": decoder.m_Vertices, "faces": faces,
             "slots": slots, "submeshes": len(triangles), "normals": decoder.m_Normals,
             "colors": decoder.m_Colors, "tangents": decoder.m_Tangents,
             "blend_shapes": shape_channels(item.m_Shapes, size),
-            "uvs": {f"UV{index}": getattr(decoder, f"m_UV{index}") for index in range(8)
-                    if getattr(decoder, f"m_UV{index}") is not None},
+            "uvs": uvs,
         }
         # Keep skin data available to each renderer sharing the source mesh.
         bind = []
@@ -554,6 +623,11 @@ class Package:
     def renderer(self, reader, node, game_object, components, renderer_id, *, shadow_candidate=False):
         obj = self.require_owner(reader, game_object)
         self.lod_renderers.add(renderer_id)
+        if getattr(obj, "m_CastShadows", None) == SHADOWS_ONLY:
+            ref = self.graph.reference(reader)
+            raise Hold(f"{ref['file']} {reader.type.name} PathID {ref['path_id']} uses m_CastShadows=3 "
+                       "(ShadowsOnly): no verified Blender mapping that hides the surface from the camera "
+                       "while retaining cast shadows")
         batch = getattr(obj, "m_StaticBatchInfo", None)
         if ((batch and batch.subMeshCount) or getattr(obj, "m_SubsetIndices", None)
                 or getattr(obj, "m_AdditionalVertexStreams", None) or getattr(obj, "m_EnlightenVertexStream", None)):
@@ -1143,6 +1217,10 @@ class Package:
             "blend_shapes": any(mesh["blend_shapes"] for mesh in self.meshes.values()),
             "line_renderer": any(render.get("line") for render in rendered),
         }
+        extended_uvs = {mesh_id: {name: len(rows[0]) for name, rows in self.meshes[mesh_id]["uvs"].items()
+                                   if len(rows[0]) > 2} for mesh_id in sorted({item["mesh"] for item in rendered})}
+        if extended_uvs := {mesh_id: channels for mesh_id, channels in extended_uvs.items() if channels}:
+            features["uv_extra_components"] = extended_uvs
         data = {
             "asset": self.entry, "nodes": list(self.nodes.values()), "meshes": self.meshes,
             "materials": self.materials, "images": self.images, "actions": self.actions,

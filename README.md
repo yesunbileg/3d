@@ -152,6 +152,15 @@ Blender эхлээд FBX-ийг импортлоод material-уудыг хол�
 - `--recovery` нь AssetStudioMod-ийн log болон `HOLD/assetstudio-recovery.json`-ийг хадгална. FBX үүссэн эсвэл tool exit 0 болсон нь rig/geometry/Action зөв гэсэн үг биш.
 - Recipe qualification нь Blender build, Python болон ашигласан decoder-ийн хувилбараар тусдаа. Орчин солигдвол хуучин qualification-ийг дахин ашиглахгүй.
 
+## Оруулах болон нийтлэх үеийн шалгалт
+
+- Native Unity Action-тай Collection-ийг өөр FPS-тэй scene-д Append хийсэн бол [Source хугацааг тааруулах заавар](docs/native-collection-retime.md)-ыг дагана. Blender өөрөө frame-ийг секундээр хөрвүүлдэггүй. Энэ үйлдэл тусдаа суулгах, гараар дуудах add-on; `.blend` дотор автоматаар ажиллах код агуулаагүй.
+- FBX-ийн эхний Action идэвхтэй хэвээр. Эзэмшигч нь батлагдсан нэмэлт take-ууд Collection-ийн Object эсвэл rig-тэй mute хийсэн NLA track-аар хамт хадгалагдана. Тухайн Action-ийг тусад нь тоглуулахдаа идэвхтэй Action-ийг салгаад, сонгосон track-аа unmute хийнэ. Эзэмшигч нь батлагдахгүй Action-ийг таамгаар холбохгүй.
+- Unity-ийн 3D/4D UV сувгийн XY нь UV layer, Z/W нь `UVn_Z` / `UVn_W` float mesh attribute байна. Эх хэлбэрийг бүрэн хэмжиж хадгалах боломжгүй бол тухайн сувгийг нэрлэн `HOLD` тайлагнана.
+- `ShadowsOnly` renderer камерын харагдац болон сүүдрийг хамтад нь батлах mapping байхгүй тул `HOLD`. Унтраалттай skinned renderer-ийн rig, skin weights, Action-ийг хадгалж, viewport/render-д харагдуулахгүй.
+- `.unitypackage` доторх FBX ба `SourceFiles` дахь нэмэлт FBX-ийг хамтад нь индексжүүлнэ. Ижил нэртэй өөр payload эсвэл өөр материалын холболтыг зөрчил гэж мэдээлнэ.
+- `.blend`, preview PNG хоёул Blender-ийн баталгаажуулсан SHA-256-тай таарч байж нийтлэгдэнэ. GUI-ийн `INPUT` мөр нь эх файлын оношлогоо бөгөөд READY/HOLD asset тоонд орохгүй. GUI ажиллуулахад Python Tk шаардлагатай.
+
 ## Лиценз
 
 GameToBlend-ийн код, баримт бичиг [MIT лицензтэй](LICENSE). Тусдаа `Source` репо,

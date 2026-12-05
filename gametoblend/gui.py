@@ -137,7 +137,16 @@ class Window(ttk.Frame):
                 details = " · ".join(dict.fromkeys(filter(None, [entry.get("file"), *reasons])))
                 row = self.tree.insert("", "end", values=(entry["name"], entry["status"], details))
                 self.entries[row] = entry
-            self.status.set(" · ".join(f"{k} {v}" for k, v in index["summary"].items()) + f"   |   {self.library}")
+            diagnostics = index.get("input_diagnostics", [])
+            for diagnostic in diagnostics:
+                source = diagnostic["source"]
+                details = f"{diagnostic['reason']} · {diagnostic['code']}"
+                row = self.tree.insert("", "end", values=(source, "INPUT", details))
+                self.entries[row] = {"report": "asset_index.json"}
+            counts = [f"{key} {count}" for key, count in index["summary"].items()]
+            if diagnostics:
+                counts.append(f"INPUT {len(diagnostics)}")
+            self.status.set(" · ".join(counts) + f"   |   {self.library}")
         self.root.after(120, self.poll)
 
     def open_folder(self):

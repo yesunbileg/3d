@@ -85,4 +85,4 @@ def test_standard_emission_keeps_its_existing_color_role():
         floats={}, ints={}, colors={"_EmissionColor": (1, 1, 1, 1)},
         keywords=["_EMISSION"], render_queue=-1, preview=True, resolve_texture=resolve,
     )
-    assert bindings == [("_EmissionMap", "color"), ("_MainTex", "color")]
+    assert bindings == [("_EmissionMap", "color"), ("_MainTex", "packed")]

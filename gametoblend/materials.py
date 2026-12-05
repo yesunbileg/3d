@@ -215,13 +215,17 @@ def plan_material(
             else:
                 reasons.append("Normal texture lacks verified authored tangent-space encoding")
 
-    # This approximate Wz graph samples RGB, not opacity. Use the
-    # preserved alpha-independent image variant for albedo too; otherwise
-    # Blender may discard RGB under zero alpha or mix dark atlas borders.
-    # This does not assert that the Unity shader ignores source alpha.
+    # Unity samples albedo RGB independently of alpha for the mapped
+    # shaders. Blender's straight-alpha sampling can destroy RGB beneath
+    # zero alpha, including when the same alpha is used for a data channel.
+    # Use the byte-preserving, channel-independent variant; cutout and
+    # smoothness may still read its original Alpha output explicitly.
     rgb_only_wz_preview = wz_core_war or wz_terrain
-    base = ((resolve_texture(texture_slot, "packed") if rgb_only_wz_preview else resolve_texture(texture_slot))
-            if texture_slot in active else None)
+    if texture_slot in active:
+        base = (resolve_texture(texture_slot, "packed") if supported or rgb_only_wz_preview
+                else resolve_texture(texture_slot))
+    else:
+        base = None
     if approximation and rgb_only_wz_preview and base:
         approximation["base_texture_alpha"] = "not_sampled"
     tint = colors.get(color_slot, WHITE)

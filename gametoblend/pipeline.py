@@ -77,6 +77,37 @@ def issue_entry(kind, source, reason):
             "source": {"file": source, "class": kind}, "status": "HOLD", "reasons": [reason]}
 
 
+def publish_verified_pair(products):
+    # The library itself is only made visible after publication. Verify both
+    # private copies before renaming either, and never replace an earlier asset.
+    pending, installed = [], []
+    try:
+        for source, destination, sha in products:
+            if destination.exists() or destination.is_symlink():
+                raise Hold(f"Asset output already exists: {destination.name}")
+            if not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+                raise Hold(f"Missing Blender worker SHA-256 for {destination.suffix}")
+            with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".publish-",
+                                             suffix=".tmp", delete=False) as handle:
+                copy = Path(handle.name)
+            pending.append((copy, destination, sha))
+            shutil.copyfile(source, copy)
+            if file_hash(copy) != sha:
+                raise Hold(f"Asset {destination.suffix} SHA-256 changed after Blender validation")
+        for copy, destination, sha in pending:
+            copy.replace(destination)
+            installed.append(destination)
+            if file_hash(destination) != sha:
+                raise Hold(f"Published {destination.suffix} SHA-256 does not match Blender validation")
+    except BaseException:
+        for destination in installed:
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        for copy, _, _ in pending:
+            copy.unlink(missing_ok=True)
+
+
 def install_outputs(entries, final, staging):
     by_hash = {}
     for entry in entries:
@@ -119,15 +150,15 @@ def install_outputs(entries, final, staging):
             try:
                 source = artifact(staging, entry.pop("candidate"))
                 thumbnail = artifact(staging, entry.pop("candidate_preview"))
-                shutil.copyfile(source, destination)
-                shutil.copyfile(thumbnail, preview)
+                hashes = entry.pop("candidate_hashes", {})
+                publish_verified_pair(((source, destination, hashes.get("blend")),
+                                       (thumbnail, preview, hashes.get("preview"))))
                 entry["file"] = destination.relative_to(final).as_posix()
-                entry["sha256"] = file_hash(destination)
+                entry["sha256"] = hashes["blend"]
                 entry["preview"] = preview.relative_to(final).as_posix()
+                entry["preview_sha256"] = hashes["preview"]
                 entry["preview_kind"] = "workbench_geometry_texture"
             except Exception as exc:
-                destination.unlink(missing_ok=True)
-                preview.unlink(missing_ok=True)
                 entry.update(hold_entry(entry, error_text(exc)))
         if entry["status"] == "HOLD":
             filename = final / "HOLD" / f"{name}.json"
@@ -218,7 +249,8 @@ def compile_assets(entries, stage, library, category_ids, experience, run_id, to
                 entry.update(evidence.get("provenance", {}))
                 preview = entry.get("preview_reasons") or entry.get("material_approximations")
                 entry.update(status="PREVIEW" if preview else "READY", recipe=method, qa=evidence["checks"],
-                             candidate=evidence["file"], candidate_preview=evidence["preview"])
+                             candidate=evidence["file"], candidate_preview=evidence["preview"],
+                             candidate_hashes=evidence.get("hashes", {}))
             else:
                 queued.append(entry)
     for entry in entries:

@@ -1,0 +1,74 @@
+"""Regression: source RGB and data alpha must be sampled independently."""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from PIL import Image
+import pytest
+
+from gametoblend.pipeline import run
+from tests import fixture
+
+
+RGB = (181, 42, 213)
+
+
+@pytest.mark.parametrize("variant", ["opaque", "cutout", "smoothness"])
+def test_albedo_rgb_and_alpha_survive_reopened_blend(tmp_path, monkeypatch, required_blender, variant):
+    serialize = fixture.serialize
+
+    def independent_source_channels(objects, *args, **kwargs):
+        objects = deepcopy(objects)
+        if 41 in objects:
+            mat = objects[41][1]
+            properties = mat["m_SavedProperties"]
+            properties["m_Colors"][0][1].update(r=1, g=1, b=1, a=1)
+            if variant == "smoothness":
+                mat["m_ValidKeywords"] = ["_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"]
+                properties["m_Floats"].append(("_GlossMapScale", .6))
+        if 100 in objects:
+            tex = objects[100][1]
+            if "m_TextureFormat" in tex:
+                payload = bytes(channel for _ in range(32) for x in range(32)
+                                for channel in (*RGB, 255 if x < 16 else 0))
+                tex.update({"image data": payload, "m_CompleteImageSize": len(payload),
+                            "m_StreamData": {"offset": 0, "size": 0, "path": ""}})
+        return serialize(objects, *args, **kwargs)
+
+    monkeypatch.setattr(fixture, "serialize", independent_source_channels)
+    source = fixture.make_fixture(tmp_path / "input", cutout=variant == "cutout")
+    library, index = run(source, tmp_path / "out", tmp_path / "history.db",
+                         "Original synthetic albedo channel fixture", only="Survey Beacon",
+                         material_preview=variant != "opaque")
+    asset, = index["entries"]
+    assert asset["status"] == ("READY" if variant == "opaque" else "PREVIEW"), asset
+
+    script = Path(__file__).with_name("albedo_channels_render.py")
+    result = subprocess.run(
+        [str(required_blender), "-b", "--factory-startup", "--disable-autoexec", "-t", "1",
+         "--python-exit-code", "73", "--python", str(script), "--",
+         str(library / asset["file"]), str(tmp_path), variant],
+        env={**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"),
+             "XDG_CONFIG_HOME": str(tmp_path / "config")},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+
+    def pixels(name):
+        with Image.open(tmp_path / name) as image:
+            return [image.convert("RGB").getpixel(point) for point in ((16, 32), (48, 32))]
+
+    left, right = pixels("albedo.png")
+    assert left == right
+    assert left == pytest.approx(RGB, abs=1)
+    metrics = json.loads((tmp_path / "material.json").read_text())
+    assert metrics == {"alpha_mode": "CHANNEL_PACKED", "color_space": "sRGB",
+                       "alpha_linked": variant != "opaque"}
+    if variant == "cutout":
+        assert pixels("data.png") == [(255,) * 3, (0,) * 3]
+    if variant == "smoothness":
+        a, b = pixels("data.png")
+        assert a == pytest.approx((170,) * 3, abs=1)  # linear 1 - .6 * 1 -> sRGB
+        assert b == (255,) * 3                      # linear 1 - .6 * 0

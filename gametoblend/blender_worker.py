@@ -1,6 +1,7 @@
 """Executed by Blender's Python in the local file-decoding sandbox."""
 import hashlib
 import math
+import struct
 import sys
 from pathlib import Path
 
@@ -10,8 +11,9 @@ from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gametoblend.animation import channel_sample
+from gametoblend.blender_retime import TIMEBASE, note_native_timebase
 from gametoblend.common import Hold, artifact, data_hash, dump, encode, error_text, file_hash, read, safe_name
-from gametoblend.materials import material_approximations
+from gametoblend.materials import SHADERS, material_approximations
 
 UNITY_TO_BLEND = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 AXES = (0, 2, 1)
@@ -96,16 +98,75 @@ def set_source_normals(mesh, values):
             raise Hold("Source vertex normals changed")
 
 
+def uv_float(value):
+    # Blender UV layers and FLOAT attributes both store IEEE-754 float32.
+    return struct.unpack("=f", struct.pack("=f", value))[0]
+
+
+def uv_dimensions(spec):
+    dimensions = {}
+    for name, coords in spec["uvs"].items():
+        label = f"Source mesh {spec['name']!r} {name}"
+        if not coords or len(coords) != len(spec["vertices"]):
+            raise Hold(f"{label}: UV count differs from the vertex count")
+        dimension = len(coords[0])
+        if dimension not in {2, 3, 4} or any(len(row) != dimension for row in coords):
+            raise Hold(f"{label}: unsupported or inconsistent UV component counts")
+        for row in coords:
+            for value in row:
+                try:
+                    converted = uv_float(value)
+                except (OverflowError, struct.error) as exc:
+                    raise Hold(f"{label}: UV value is outside Blender's float32 range") from exc
+                if not math.isfinite(converted):
+                    raise Hold(f"{label}: non-finite UV value")
+        dimensions[name] = dimension
+    return dimensions
+
+
+def write_source_uvs(mesh, spec):
+    dimensions = uv_dimensions(spec)
+    for name, coords in spec["uvs"].items():
+        layer = mesh.uv_layers.new(name=name)
+        for datum, loop in zip(layer.data, mesh.loops, strict=True):
+            datum.uv = coords[loop.vertex_index][:2]
+        for column, axis in enumerate("ZW", start=2):
+            if dimensions[name] > column:
+                attribute = mesh.attributes.new(name=f"{name}_{axis}", type="FLOAT", domain="POINT")
+                attribute.data.foreach_set("value", [row[column] for row in coords])
+    if dimensions:
+        mesh["unity_uv_dimensions"] = encode(dimensions)
+
+
+def verify_source_uvs(data, spec):
+    dimensions = uv_dimensions(spec)
+    label = f"Source mesh {spec['name']!r}"
+    check(set(data.uv_layers.keys()) == set(dimensions), f"{label}: UV layers changed")
+    if dimensions:
+        check(data.get("unity_uv_dimensions") == encode(dimensions), f"{label}: UV dimension metadata changed")
+    for name, coords in spec["uvs"].items():
+        check(all(tuple(uv.uv) == tuple(uv_float(value) for value in coords[loop.vertex_index][:2])
+                  for uv, loop in zip(data.uv_layers[name].data, data.loops, strict=True)),
+              f"{label}: source {name} XY values changed")
+        for column, axis in enumerate("ZW", start=2):
+            attribute = data.attributes.get(f"{name}_{axis}")
+            if dimensions[name] > column:
+                check(attribute is not None and attribute.domain == "POINT" and attribute.data_type == "FLOAT",
+                      f"{label}: source {name}_{axis} attribute missing or wrong type")
+                check([item.value for item in attribute.data] == [uv_float(row[column]) for row in coords],
+                      f"{label}: source {name}_{axis} values changed")
+            else:
+                check(attribute is None, f"{label}: source {name} gained a {axis} component")
+    return any(dimension > 2 for dimension in dimensions.values())
+
+
 def create_mesh(spec):
     mesh = tag(bpy.data.meshes.new(named(spec["name"], spec["id"])), spec["id"], spec["name"])
     mesh.from_pydata([axes(co) for co in spec["vertices"]], [], [face[::-1] for face in spec["faces"]])
     if mesh.validate():
         raise Hold("Blender rejected source mesh topology")
     mesh.update()
-    for name, coords in spec["uvs"].items():
-        layer = mesh.uv_layers.new(name=name)
-        for datum, loop in zip(layer.data, mesh.loops, strict=True):
-            datum.uv = coords[loop.vertex_index][:2]
+    write_source_uvs(mesh, spec)
     if spec["normals"]:
         set_source_normals(mesh, spec["normals"])
     if spec["colors"]:
@@ -538,6 +599,7 @@ def new_action(clip, name, target=None):
     if target is not None:
         action["unity_target"] = target.get("unity_id", target.name)
     action["unity_wrap_mode"] = clip["wrap"]
+    action["unity_duration_seconds"] = action_duration(clip)
     action.use_fake_user = True
     return action
 
@@ -737,6 +799,127 @@ def thumbnail(collection, meshes, filename):
                 space.shading.color_type = "TEXTURE"
 
 
+def fbx_animation_owners(lib):
+    owners = set(lib.objects)
+    for obj in lib.objects:
+        if obj.data is not None:
+            owners.add(obj.data)
+            keys = getattr(obj.data, "shape_keys", None)
+            if keys is not None:
+                owners.add(keys)
+    return sorted(owners, key=lambda owner: (owner.id_type, owner.name))
+
+
+def fbx_action_bindings(lib):
+    bindings = []
+    for owner in fbx_animation_owners(lib):
+        anim = owner.animation_data
+        if not anim:
+            continue
+        def assigned(action, slot):
+            return (action.name, slot.handle if slot else None) if action else None
+        active = assigned(anim.action, getattr(anim, "action_slot", None))
+        tracks = [
+            (track.name, track.mute, [
+                (strip.name, strip.mute, assigned(strip.action, getattr(strip, "action_slot", None)),
+                 strip.frame_start, strip.frame_end, strip.action_frame_start, strip.action_frame_end)
+                for strip in track.strips
+            ])
+            for track in anim.nla_tracks
+        ]
+        if active is not None or tracks:
+            bindings.append((owner.id_type, owner.name, active, tracks))
+    return bindings
+
+
+def import_fbx_with_owners(model, anim_offset):
+    """Use the stock importer's exact owner table, never Action-name heuristics."""
+    owners = {}
+    try:
+        from io_scene_fbx import import_fbx
+    except ImportError:
+        import_fbx = None
+    original = getattr(import_fbx, "blen_read_animations", None)
+    scripts = bpy.utils.system_resource("SCRIPTS")
+    bundled = Path(scripts, "addons_core", "io_scene_fbx", "import_fbx.py") if scripts else None
+    code = getattr(original, "__code__", None)
+    if code is not None and (bundled is None or Path(code.co_filename).resolve() != bundled.resolve()):
+        code = None
+    # The bundled Python importer leaves the mapping in its local scope:
+    # {(FBX stack UUID, FBX layer UUID, Blender ID): Action}. New importers
+    # can still use already linked Actions; unlinked ones fail closed.
+    def observe(*args, **kwargs):
+        previous = sys.getprofile()
+        def profile(frame, event, arg):
+            if previous is not None:
+                previous(frame, event, arg)
+            if event == "return" and frame.f_code is code:
+                mapping = frame.f_locals.get("actions")
+                if isinstance(mapping, dict) and all(
+                    isinstance(key, tuple) and len(key) == 3
+                    and isinstance(key[2], bpy.types.ID) and isinstance(action, bpy.types.Action)
+                    for key, action in mapping.items()
+                ):
+                    for (_, _, owner), action in mapping.items():
+                        owners.setdefault(action, set()).add(owner)
+        sys.setprofile(profile)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            sys.setprofile(previous)
+    if code is not None:
+        import_fbx.blen_read_animations = observe
+    try:
+        bpy.ops.import_scene.fbx(filepath=str(model), use_image_search=False, use_custom_props=False,
+                                anim_offset=anim_offset)
+    finally:
+        if code is not None:
+            import_fbx.blen_read_animations = original
+    return owners
+
+
+def retain_fbx_takes(lib, actions, importer_owners):
+    """Make orphan takes reachable from the exact Object/data/Key owner."""
+    reachable = fbx_animation_owners(lib)
+    attached = {action for owner in reachable if owner.animation_data
+                for action in (owner.animation_data.action, *(
+                    strip.action for track in owner.animation_data.nla_tracks for strip in track.strips))
+                if action is not None}
+    for action in sorted(actions - attached, key=lambda action: action.name):
+        owners = importer_owners.get(action, set())
+        check(len(owners) == 1, f"Cannot prove the imported owner for FBX Action {action.name!r}")
+        owner, = owners
+        check(owner in reachable, f"FBX Action {action.name!r} targets {owner.name!r}, which is not packaged")
+        slots = getattr(action, "slots", None)
+        if slots is not None:
+            check(len(slots) == 1 and slots[0].target_id_type == owner.id_type,
+                  f"Cannot prove the imported slot for FBX Action {action.name!r}")
+        check(any(len(curves) for _, curves in action_channels(action)),
+              f"FBX Action {action.name!r} has no imported curves")
+        first, last = action.frame_range
+        check(math.isfinite(first) and math.isfinite(last),
+              f"FBX Action {action.name!r} has non-finite frame bounds")
+        check(last > first, f"FBX Action {action.name!r} has non-positive duration")
+        tracks = owner.animation_data_create().nla_tracks
+        track = tracks.new()
+        try:
+            track.name = "FBX Take: " + action.name
+            track.mute = True
+            strip = track.strips.new(action.name, 0, action)
+            if slots is not None:
+                strip.action_slot = slots[0]
+            # The constructor accepts an integer start. Set both endpoints
+            # without UI setters rounding, clamping or changing playback scale.
+            strip.frame_start_raw = first
+            strip.frame_end_raw = last
+            check((strip.frame_start, strip.frame_end, strip.action_frame_start, strip.action_frame_end)
+                  == (first, last, first, last) and strip.scale == 1. and strip.repeat == 1.,
+                  f"Cannot preserve the exact FBX Action frame range for {action.name!r}")
+        except (AttributeError, RuntimeError, TypeError, ValueError, OverflowError, Hold):
+            tracks.remove(track)
+            raise Hold(f"Cannot preserve the exact FBX Action frame range for {action.name!r}")
+
+
 def fbx_signature(lib):
     """Check that publishing the material assignments preserves Blender's FBX import."""
     objects = []
@@ -776,7 +959,7 @@ def fbx_signature(lib):
             ]
             channels.append((handle, keys))
         actions.append((action.name, channels))
-    return data_hash({"objects": objects, "actions": actions})
+    return data_hash({"objects": objects, "actions": actions, "bindings": fbx_action_bindings(lib)})
 
 
 def material_list_options(label, library):
@@ -796,8 +979,8 @@ def import_package_fbx(spec, stage, lib):
     # Blender's default shifts all imported FBX key times by one frame. Use
     # the FBX timestamp origin instead of forcing any take to start on frame 1.
     anim_offset = 0.0
-    bpy.ops.import_scene.fbx(filepath=str(model), use_image_search=False, use_custom_props=False,
-                            anim_offset=anim_offset)
+    existing_actions = set(bpy.data.actions)
+    importer_owners = import_fbx_with_owners(model, anim_offset)
     for obj in list(bpy.context.scene.objects):
         if lib not in obj.users_collection:
             lib.objects.link(obj)
@@ -806,6 +989,9 @@ def import_package_fbx(spec, stage, lib):
                 collection.objects.unlink(obj)
     meshes = [obj for obj in lib.objects if obj.type == "MESH" and obj.data.polygons]
     check(meshes, "FBX contains no polygon mesh")
+    retain_fbx_takes(lib, set(bpy.data.actions) - existing_actions, importer_owners)
+    spec["fbx_action_bindings"] = fbx_action_bindings(lib)
+    lib["fbx_action_bindings"] = encode(spec["fbx_action_bindings"])
     spec["fbx_signature"] = fbx_signature(lib)
     armatures = [obj for obj in lib.objects if obj.type == "ARMATURE"]
     scene = bpy.context.scene
@@ -994,10 +1180,10 @@ def build_native_meshes(spec, lib, materials):
     return [obj for obj, _ in render_objects]
 
 
-def static_viewport_visibility(renderer, obj):
-    return not obj.get("unity_activation_switch") and (
-        "lod_visible" in renderer or not (renderer["skin"] or obj.data.shape_keys)
-    )
+def static_viewport_visibility(obj):
+    # A static hide flag does not delete the mesh, weights, rig or shape keys.
+    # Do not disable viewport evaluation for geometry controlled by an activation clip.
+    return not obj.get("unity_activation_switch")
 
 
 def build(spec, staging, destination, catalog, strategy):
@@ -1023,6 +1209,9 @@ def build(spec, staging, destination, catalog, strategy):
         images = load_images(spec, staging)
         materials = {uid: assign_material(config, images, spec["images"]) for uid, config in spec["materials"].items()}
         meshes = build_native_meshes(spec, lib, materials)
+        if spec["actions"]:
+            note_native_timebase(lib, scene.render.fps, scene.render.fps_base)
+            lib.asset_data.tags.new("Native NLA; adapt when scene FPS differs")
     if any(item.get("approximation") for item in spec["materials"].values()):
         lib.asset_data.tags.new("Approximate material")
     if spec.get("preview_reasons"):
@@ -1054,8 +1243,8 @@ def build(spec, staging, destination, catalog, strategy):
         by_id = {r["id"]: r for n in spec["nodes"] for r in n["renderers"]}
         for obj in meshes:
             r = by_id[obj["unity_id"]]
-            # Hide non-selected LODs even when they retain skin or shape data for editing.
-            if static_viewport_visibility(r, obj):
+            # Preserve static visibility even when skin or shapes must remain editable.
+            if static_viewport_visibility(obj):
                 obj.hide_viewport = not r["enabled"]
                 obj["unity_static_viewport_visibility"] = True
         bpy.context.view_layer.update()
@@ -1217,6 +1406,9 @@ def verify_material(material, spec, images):
         rgb_only = approximation.get("base_texture_alpha") == "not_sampled"
         verify_tinted_texture(nodes, "Base", color, spec["base"], spec["tint"], images, uv_map,
                               rgb_only=rgb_only)
+        if spec["shader"] in SHADERS or rgb_only:
+            check(nodes["Source Base Texture"].image.alpha_mode == "CHANNEL_PACKED",
+                  "Source base texture must sample RGB independently of alpha")
         if rgb_only:
             check(not shader.inputs["Alpha"].is_linked and shader.inputs["Alpha"].default_value == 1,
                   "RGB-only preview must remain opaque")
@@ -1553,8 +1745,18 @@ def validate(spec, destination, catalog):
     if spec.get("lod_groups"):
         check(lib.get("unity_lod_groups") == encode(spec["lod_groups"]), "Source LOD metadata changed")
     verify_preview_center(lib.objects)
+    if spec.get("actions") and not spec.get("fbx"):
+        scene = bpy.context.scene
+        rate = lib.get(TIMEBASE, {})
+        check(rate.get("version") == 1 and rate.get("source_fps") == FPS
+              and rate.get("source_fps_base") == 1. and rate.get("zero_seconds_frame") == 1.
+              and rate.get("current_effective_fps") == FPS
+              and scene.render.fps == FPS and scene.render.fps_base == 1.,
+              "Native Collection timebase metadata changed")
     if spec.get("fbx"):
         check(fbx_signature(lib) == spec["fbx_signature"], "FBX geometry, transform, rig or actions changed during packaging")
+        check(lib.get("fbx_action_bindings") == encode(spec["fbx_action_bindings"]),
+              "FBX Action owner evidence changed during packaging")
         scene = bpy.context.scene
         timing = spec["fbx_timing"]
         check(lib.get("fbx_timing") == encode(timing)
@@ -1571,6 +1773,8 @@ def validate(spec, destination, catalog):
                 verify_material(material, spec["materials"][uid], spec["images"])
         checks = ["asset_catalog", "preview", "preview_center", "source_graph",
                   "fbx_import_preservation", "material_slot_order", "packed_images"]
+        if spec["fbx_action_bindings"]:
+            checks.append("fbx_action_owner_bindings")
         checks.extend(material_checks(spec["materials"]))
         return checks
     nodes = {obj["unity_id"]: obj for obj in lib.objects if obj.get("unity_game_object")}
@@ -1584,7 +1788,7 @@ def validate(spec, destination, catalog):
     for node in spec["nodes"]:
         for renderer in node["renderers"]:
             obj = renders[renderer["id"]]
-            if static_viewport_visibility(renderer, obj):
+            if static_viewport_visibility(obj):
                 check(obj.get("unity_static_viewport_visibility") and obj.hide_viewport == (not renderer["enabled"])
                       and obj.visible_get() == renderer["enabled"],
                       "Static renderer viewport visibility differs from Unity")
@@ -1595,6 +1799,7 @@ def validate(spec, destination, catalog):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     skins = []
     morph_meshes = []
+    extended_uvs = False
     for node in spec["nodes"]:
         carrier = nodes[node["id"]]
         # Read the authored local basis directly. Blender's evaluated
@@ -1624,10 +1829,7 @@ def validate(spec, destination, catalog):
             check([poly.material_index for poly in data.polygons] == mesh["slots"] and
                   [slot.material["unity_id"] for slot in obj.material_slots] == renderer["materials"],
                   "Source mesh material slots changed")
-            check(set(data.uv_layers.keys()) == set(mesh["uvs"]), "Source UV layers changed")
-            for name, coords in mesh["uvs"].items():
-                check(all(close_flat(uv.uv, coords[loop.vertex_index][:2])
-                          for uv, loop in zip(data.uv_layers[name].data, data.loops, strict=True)), "Source UV values changed")
+            extended_uvs |= verify_source_uvs(data, mesh)
             if mesh["normals"]:
                 check(normals_match(data, source_normals(data, mesh["normals"])), "Source vertex normals changed")
             if mesh["colors"]:
@@ -1661,6 +1863,8 @@ def validate(spec, destination, catalog):
     checks = ["asset_catalog", "preview", "preview_center", "source_graph", "geometry", "uv_layers",
               "material_mappings", "packed_images", "unity_transforms", "source_activation_state"]
     checks.extend(material_checks(spec["materials"]))
+    if extended_uvs:
+        checks.append("source_uv_extra_components")
     if any(obj.get("unity_static_viewport_visibility") for obj in renders.values()):
         checks.append("static_viewport_visibility")
     if spec.get("lod_groups"):
@@ -1713,12 +1917,13 @@ def main(argv):
             path = stage / "candidates" / (uid + ".blend")
             preview = build(spec, stage, path, job["catalog"], job["recipe"])
             result = {"id": uid, "checks": validate(spec, path, job["catalog"]),
-                      "file": path.relative_to(stage).as_posix(), "preview": preview.relative_to(stage).as_posix()}
+                      "file": path.relative_to(stage).as_posix(), "preview": preview.relative_to(stage).as_posix(),
+                      "hashes": {"blend": file_hash(path), "preview": file_hash(preview)}}
             if spec.get("fbx"):
                 result["provenance"] = {
                     "material_approximations": material_approximations(spec["materials"]),
                     "material_bindings": spec["material_bindings"], "fbx_import": spec["fbx_import"],
-                    "fbx_timing": spec["fbx_timing"],
+                    "fbx_timing": spec["fbx_timing"], "fbx_action_bindings": spec["fbx_action_bindings"],
                     "dependencies": spec["dependencies"], "edges": spec["edges"],
                 }
             results.append(result)
