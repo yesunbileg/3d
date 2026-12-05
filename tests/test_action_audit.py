@@ -24,27 +24,41 @@ from tests.fixture import (
 )
 
 
-def packed_door_fixture(path, *, unsupported_loop=False, loop_missing_target=False):
+def packed_door_fixture(path, *, unsupported_loop=False, loop_missing_target=False,
+                        loop_generic_root=False, loop_motion_float=False, nested_generic_owner=False,
+                        loop_renderer_channels=False):
     path.mkdir()
 
     def clip(name, angles, loop=False):
         data = filled(version_tree("AnimationClip"))
         data.update(m_Name=name, m_SampleRate=30, m_MuscleClipSize=1)
+        if loop and loop_generic_root:
+            data["m_HasGenericRootTransform"] = True
+        if loop and loop_motion_float:
+            data["m_HasMotionFloatCurves"] = True
         muscle = data["m_MuscleClip"]
         muscle.update(m_StopTime=(len(angles) - 1) / 2, m_LoopTime=loop)
         if loop and unsupported_loop:
             muscle.update(m_LoopBlend=True, m_CycleOffset=.25)
+        renderer_channels = loop and loop_renderer_channels
         muscle["m_Clip"]["data"]["m_DenseClip"].update(
-            m_CurveCount=3,
+            m_CurveCount=7 if renderer_channels else 3,
             m_FrameCount=len(angles),
             m_SampleRate=2.,
-            m_SampleArray=[channel for angle in angles for channel in (0., angle, 0.)],
+            m_SampleArray=[channel for angle in angles for channel in
+                           (0., angle, 0., 2., 2., 0., 0.)[:7 if renderer_channels else 3]],
         )
         data["m_ClipBindingConstant"]["genericBindings"] = [{
-            "path": crc32(b"Missing Hinge" if loop and loop_missing_target else b"Hinge"),
+            "path": 0 if loop and loop_generic_root and not loop_missing_target else crc32(
+                b"Missing Hinge" if loop and loop_missing_target else b"Hinge"),
             "attribute": 4, "script": ptr(), "typeID": 4,
             "customType": 4, "isPPtrCurve": 0,
         }]
+        if renderer_channels:
+            data["m_ClipBindingConstant"]["genericBindings"].extend({
+                "path": 0, "attribute": 0x686c589 | (axis << 28), "script": ptr(),
+                "typeID": 23, "customType": 22, "isPPtrCurve": 0,
+            } for axis in range(4))
         return data
 
     shader = filled(version_tree("Shader"))
@@ -57,7 +71,7 @@ def packed_door_fixture(path, *, unsupported_loop=False, loop_missing_target=Fal
             "m_GameObject": ptr(1), "m_Enabled": True, "m_Controller": ptr(10),
             "m_HasTransformHierarchy": True,
         }),
-        4: ("GameObject", game_object("Hinge", 5, 6, 7)),
+        4: ("GameObject", game_object("Hinge", 5, 6, 7, *([9] if nested_generic_owner else []))),
         5: ("Transform", transform(4, (2, 0, 0), parent=2) | {
             "m_LocalRotation": vec(0, math.sin(half_angle), 0, math.cos(half_angle)),
         }),
@@ -77,6 +91,14 @@ def packed_door_fixture(path, *, unsupported_loop=False, loop_missing_target=Fal
         21: ("Material", material("Door Finish", (.2, .3, .4, 1)) | {"m_Shader": ptr(20)}),
         200: ("AssetBundle", {"m_Container": [("assets/fixture/hinged-door.prefab", asset_info(1))]}),
     }
+    if nested_generic_owner:
+        objects[9] = ("Animator", {
+            "m_GameObject": ptr(4), "m_Enabled": True, "m_Controller": ptr(14),
+            "m_HasTransformHierarchy": True,
+        })
+        objects[14] = ("AnimatorController", {
+            "m_Name": "Independent child owner", "m_AnimationClips": [ptr(13)],
+        })
     (path / "door.bundle").write_bytes(bundle({CAB: (serialize(objects), 4)}))
     return path
 

@@ -648,12 +648,43 @@ class Package:
         muscle = clip.m_MuscleClip
         if clip.m_Events:
             raise Hold(f"Clip {clip.m_Name!r} has Unity event callbacks")
-        if clip.m_HasGenericRootTransform or clip.m_HasMotionFloatCurves or muscle.m_Mirror:
-            raise Hold(f"Clip {clip.m_Name!r} uses root motion, motion float curves, or mirroring")
+        if clip.m_HasMotionFloatCurves or muscle.m_Mirror:
+            raise Hold(f"Clip {clip.m_Name!r} uses motion float curves or mirroring")
+        generic_root = bool(clip.m_HasGenericRootTransform)
         if not math.isfinite(muscle.m_CycleOffset):
             raise Hold(f"Clip {clip.m_Name!r} has a non-finite loop cycle offset")
         unqualified_loop = muscle.m_CycleOffset or (muscle.m_LoopTime and muscle.m_LoopBlend)
         duration, decoded = packed_channels(clip)
+        unmapped = []
+        if generic_root:
+            # Diagnostic only: the exact serialized local Euler track on an
+            # Animator's root is not its Unity-evaluated root motion.
+            root_reason = f"Clip {clip.m_Name!r} uses unverified generic root motion"
+            root_curves = [(target, keys) for target, keys in decoded
+                           if (target.typeID or target.classID) == 4 and not target.path and target.attribute == 4]
+            if len(root_curves) != 1:
+                raise Hold(root_reason)
+            if len(decoded) > 1:
+                # Ensure the other records are only native scalar channels on
+                # the same, unique source MeshRenderer. Preserve their raw IDs
+                # but not their values or any guessed material meaning.
+                renderers = [item["id"] for item in self.nodes[root_id]["renderers"]
+                             if self.refs[item["id"]]["class"] == "MeshRenderer"]
+                if len(renderers) != 1:
+                    raise Hold(root_reason)
+                attributes = set()
+                for target, keys in decoded:
+                    if target is root_curves[0][0]:
+                        continue
+                    attribute = target.attribute & 0xffffffff
+                    if ((target.typeID or target.classID) != 23 or target.path or target.customType != 22
+                            or target.script or target.isPPtrCurve or target.isIntCurve
+                            or len(keys) != 1 or attribute in attributes):
+                        raise Hold(root_reason)
+                    attributes.add(attribute)
+                    unmapped.append({"renderer": renderers[0], "class_id": 23,
+                                     "custom_type": 22, "attribute": f"0x{attribute:08x}"})
+            decoded = root_curves
         children = defaultdict(list)
         for uid, node in self.nodes.items():
             children[node["parent"]].append((uid, node["name"]))
@@ -733,14 +764,25 @@ class Package:
             "wrap": 2 if muscle.m_LoopTime else 1, "duration": duration,
             "sample_rate": clip.m_SampleRate, "curves": curves,
         }
-        if unqualified_loop:
-            # The authored tracks may be provable independently from Unity's
-            # loop correction. Keep the evidence out of the Blender job list.
-            reason = f"Clip {clip.m_Name!r} uses a loop cycle offset or loop pose blending"
+        if unqualified_loop or generic_root:
+            # Proven authored curves do not qualify Unity's runtime loop
+            # correction or root motion. Do not enqueue these Blender jobs.
+            reasons = []
+            if unqualified_loop:
+                reasons.append("a loop cycle offset or loop pose blending")
+            if generic_root:
+                reasons.append("a generic root Transform requiring Unity root-motion evaluation")
+            if unmapped:
+                reasons.append("unmapped MeshRenderer scalar bindings")
+            reason = f"Clip {clip.m_Name!r} uses " + " and ".join(reasons)
             loop_settings = {"loop_time": bool(muscle.m_LoopTime),
                              "loop_pose_blend": bool(muscle.m_LoopBlend),
                              "cycle_offset": muscle.m_CycleOffset}
             held = action | {"hold_reason": reason, "source_loop_settings": loop_settings}
+            if generic_root:
+                held["source_generic_root_transform"] = True
+            if unmapped:
+                held["unmapped_source_bindings"] = unmapped
             if component is not None:
                 held["owner_component"] = self.graph.identity(component)
             self.held_actions.append(held)
@@ -1098,6 +1140,13 @@ def source_action_evidence(spec):
                            source_loop_settings=action["source_loop_settings"])
             if action.get("owner_component") in refs:
                 summary["owner_component"] = refs[action["owner_component"]]
+            if action.get("source_generic_root_transform"):
+                summary["source_generic_root_transform"] = True
+            if unmapped := action.get("unmapped_source_bindings"):
+                summary["source_binding_coverage"] = {"proven": len(tracks), "unmapped": len(unmapped)}
+                summary["unmapped_source_bindings"] = [
+                    item | {"renderer": refs[item["renderer"]]} for item in unmapped
+                ]
         summaries.append(summary)
     return summaries
 

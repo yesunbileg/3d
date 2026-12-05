@@ -86,7 +86,7 @@ Synthetic шалгалт (өөрийн game asset ашиглахгүй):
 
 Unity `Light` компоненттой бол индекс, `HOLD` тайланд эзэн, PathID, төрөл, өнгө, эхийн intensity/range ба идэвхтэй төлвийг хадгална. Unity гэрлийн хүч болон ажиллах үеийн асаах/унтраах төлвийг Blender-тэй тулгаагүй тул гэрлийг хаяж `PASS` гэж тэмдэглэхгүй.
 
-Хөрвүүлэлт өөр шалтгаанаар `HOLD` болсон ч эхтэй нь холбож уншсан Action-уудыг `source_actions` талбараас харж болно. Энэ нь clip болон эзэмшигчийн PathID, хөдөлгөх объектыг, `m_IsActive` төлөв солигдох хугацааг эхээс нь харуулна. Loop cycle offset эсвэл pose blending-ийн улмаас `HOLD` болсон packed clip-ийн эх холбоос батлагдвал эх scalar curve-ийг эхлэл, дунд, төгсгөлд уншсан утгыг `authored_samples` талбарт, runtime шалгаагүйг `playback_validation: not_run` гэж тусад нь тэмдэглэнэ. Blender эсвэл Unity дээр тоглуулж баталгаажуулсан гэсэн үг биш.
+Хөрвүүлэлт өөр шалтгаанаар `HOLD` болсон ч эхтэй нь холбож уншсан Action-уудыг `source_actions` талбараас харж болно. Энэ нь clip болон эзэмшигчийн PathID, хөдөлгөх объектыг, `m_IsActive` төлөв солигдох хугацааг эхээс нь харуулна. Loop cycle offset эсвэл pose blending-ийн улмаас `HOLD` болсон packed clip-ийн эх холбоос батлагдвал эх scalar curve-ийг эхлэл, дунд, төгсгөлд уншсан утгыг `authored_samples` талбарт, runtime шалгаагүйг `playback_validation: not_run` гэж тусад нь тэмдэглэнэ. Animator-ийн root Transform дээрх ганц packed local Euler суваг эхээс батлагдвал generic root motion-той clip дээр мөн ийм эхийн дээж хадгална. Хэрэв MeshRenderer-ийн зарим суваг тайлагдаагүй бол зөвхөн эх attribute ID болон батлагдсан сувгийн тоог харуулна; гэрэл асах, унтрах утга гэж таахгүй. Энэ нь Blender эсвэл Unity дээр тоглуулж, runtime root motion-ийг баталгаажуулсан гэсэн үг биш.
 
 ## Ойролцоо material
 
