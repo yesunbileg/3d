@@ -144,12 +144,18 @@ def plan_material(
                 if wz_core_war and (not strength or not emission_slot):
                     reasons.append("WzCoreWar emission requires the saved intensity and texture")
                 else:
+                    # In this RGB preview, alpha is not connected. Keep it from
+                    # dimming the sampled color via Blender's straight-alpha handling.
+                    # The packed image variant preserves source bytes and color space.
+                    usage = "packed" if wz_core_war else "color"
                     emitter = {
                         "color": colors[glow], "strength": combined.get(strength, 1),
-                        "texture": pbr_texture(emission_slot) if emission_slot else None,
+                        "texture": pbr_texture(emission_slot, usage) if emission_slot else None,
                     }
                     approximation["emission"] = {"color_property": glow, "texture_slot": emission_slot,
                                                   "strength_property": strength}
+                    if wz_core_war:
+                        approximation["emission"]["preview_texture_alpha"] = "not_sampled"
                     mapped.add(emission_slot)
         normal_slot = None
         if shader in PBR_VARIANTS and "_NORMALMAP" in keywords and "_BumpMap" in active:

@@ -347,8 +347,13 @@ def verify(collection, mode):
     assert tuple(nodes["Source Emission Tint"].inputs[2].default_value) == (.5, .75, 1, 1)
     node = nodes["Source Emission Texture"]
     texture = node.image
-    source = json.loads(collection["unity_source_graph"])["dependencies"][node["unity_image_id"]]
+    graph = json.loads(collection["unity_source_graph"])
+    source_id, = (edge["to"] for edge in graph["edges"] if edge["link"] == "_EmissivieTexture")
+    source = graph["dependencies"][source_id]
     assert source["path_id"] == "104" and texture.packed_file, (mode, label, source, texture.name)
+    assert node["unity_image_id"] == source_id + "-packed"
+    assert texture.alpha_mode == "CHANNEL_PACKED" and texture.colorspace_settings.name == "sRGB"
+    assert nodes["Source Base Texture"].image.alpha_mode == "STRAIGHT"
     mapping = nodes["Source Emission UV Transform"]
     assert tuple(mapping.inputs["Scale"].default_value) == (2, 3, 1)
     assert tuple(mapping.inputs["Location"].default_value) == (.125, .25, 0)

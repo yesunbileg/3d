@@ -504,7 +504,21 @@ def new_action(clip, name, target=None):
     return action
 
 
-def rest_actions(clips):
+def stable_rotation_modes(clips):
+    """Select owners whose rotation tracks all use one Euler order."""
+    modes = {}
+    for _, targets in clips:
+        for owner, bindings in targets.items():
+            for binding in bindings:
+                if binding["path"] == "rotation_euler":
+                    modes.setdefault(owner, set()).add(binding["rotation_order"])
+                elif binding["path"] == "rotation_quaternion":
+                    modes.setdefault(owner, set()).add("QUATERNION")
+    return {owner: next(iter(choices)) for owner, choices in modes.items()
+            if len(choices) == 1 and "QUATERNION" not in choices}
+
+
+def rest_actions(clips, stable_modes):
     owners = {}
     for clip, targets in clips:
         for owner, bindings in targets.items():
@@ -515,12 +529,12 @@ def rest_actions(clips):
                         continue
                     if path.startswith('["'):
                         value = owner.path_resolve(path)
-                    elif path == "rotation_euler":
+                    elif path == "rotation_euler" and owner not in stable_modes:
                         value = owner.rotation_quaternion.to_euler("YXZ")[axis]
                     else:
                         value = getattr(owner, path)[axis]
                     controls[path, axis] = value
-                if binding["path"].startswith("rotation"):
+                if binding["path"].startswith("rotation") and owner not in stable_modes:
                     controls["rotation_mode", 0] = bpy.types.Object.bl_rna.properties[
                         "rotation_mode"].enum_items[owner.rotation_mode].value
 
@@ -547,7 +561,15 @@ def rest_actions(clips):
 
 def actions_for_nodes(spec, nodes, renders):
     clips = [(clip, action_targets(clip, nodes, renders)) for clip in spec["actions"]]
-    rest_actions(clips)
+    stable_modes = stable_rotation_modes(clips)
+    for owner, mode in stable_modes.items():
+        # Switching the rotation-mode enum on the same NLA frame can
+        # overwrite Blender's already evaluated Euler values with rest.
+        # Convert the equivalent rest orientation once for uniform owners.
+        rest = owner.rotation_quaternion.to_euler(mode)
+        owner.rotation_mode = mode
+        owner.rotation_euler = rest
+    rest_actions(clips, stable_modes)
     for clip, targets in clips:
         duration = action_duration(clip)
         looping = clip["wrap"] == 2 and duration > 0
@@ -560,7 +582,7 @@ def actions_for_nodes(spec, nodes, renders):
             rotation = [binding for binding in bindings if binding["path"] in {"rotation_euler", "rotation_quaternion"}]
             if len(rotation) > 1:
                 raise Hold(f"Clip {clip['name']!r} binds two rotation representations to {owner.name}")
-            if rotation:
+            if rotation and owner not in stable_modes:
                 binding = rotation[0]
                 mode = binding["rotation_order"] if binding["path"] == "rotation_euler" else "QUATERNION"
                 value = bpy.types.Object.bl_rna.properties["rotation_mode"].enum_items[mode].value
