@@ -504,7 +504,20 @@ def new_action(clip, name, target=None):
     return action
 
 
-def rest_actions(clips):
+def stable_rotation_modes(clips):
+    """Select owners whose rotation tracks all use one native representation."""
+    modes = {}
+    for _, targets in clips:
+        for owner, bindings in targets.items():
+            for binding in bindings:
+                if binding["path"] == "rotation_euler":
+                    modes.setdefault(owner, set()).add(binding["rotation_order"])
+                elif binding["path"] == "rotation_quaternion":
+                    modes.setdefault(owner, set()).add("QUATERNION")
+    return {owner: next(iter(choices)) for owner, choices in modes.items() if len(choices) == 1}
+
+
+def rest_actions(clips, stable_modes):
     owners = {}
     for clip, targets in clips:
         for owner, bindings in targets.items():
@@ -515,12 +528,12 @@ def rest_actions(clips):
                         continue
                     if path.startswith('["'):
                         value = owner.path_resolve(path)
-                    elif path == "rotation_euler":
-                        value = owner.rotation_quaternion.to_euler("YXZ")[axis]
+                    elif path == "rotation_euler" and owner not in stable_modes:
+                        value = owner.rotation_quaternion.to_euler(binding["rotation_order"])[axis]
                     else:
                         value = getattr(owner, path)[axis]
                     controls[path, axis] = value
-                if binding["path"].startswith("rotation"):
+                if binding["path"].startswith("rotation") and owner not in stable_modes:
                     controls["rotation_mode", 0] = bpy.types.Object.bl_rna.properties[
                         "rotation_mode"].enum_items[owner.rotation_mode].value
 
@@ -547,7 +560,17 @@ def rest_actions(clips):
 
 def actions_for_nodes(spec, nodes, renders):
     clips = [(clip, action_targets(clip, nodes, renders)) for clip in spec["actions"]]
-    rest_actions(clips)
+    stable_modes = stable_rotation_modes(clips)
+    for owner, mode in stable_modes.items():
+        if mode != "QUATERNION":
+            # Blender 5.3 can rewrite the Euler values already applied by the NLA
+            # evaluator when an enum FCurve switches the rotation representation
+            # on the same frame. Keep one representation for uniform owners and
+            # convert their rest orientation once rather than keying the enum.
+            rest = owner.rotation_quaternion.to_euler(mode)
+            owner.rotation_mode = mode
+            owner.rotation_euler = rest
+    rest_actions(clips, stable_modes)
     for clip, targets in clips:
         duration = action_duration(clip)
         looping = clip["wrap"] == 2 and duration > 0
@@ -560,7 +583,7 @@ def actions_for_nodes(spec, nodes, renders):
             rotation = [binding for binding in bindings if binding["path"] in {"rotation_euler", "rotation_quaternion"}]
             if len(rotation) > 1:
                 raise Hold(f"Clip {clip['name']!r} binds two rotation representations to {owner.name}")
-            if rotation:
+            if rotation and owner not in stable_modes:
                 binding = rotation[0]
                 mode = binding["rotation_order"] if binding["path"] == "rotation_euler" else "QUATERNION"
                 value = bpy.types.Object.bl_rna.properties["rotation_mode"].enum_items[mode].value
@@ -837,12 +860,21 @@ def visual_activation_drivers(spec, nodes, render_objects):
             continue
         mod = obj.modifiers.new("Unity Visual Activation", "NODES")
         mod.node_group = group
-        mod[socket] = bool(renderer["enabled"])
+        # Blender 5.3 replaced Geometry Nodes modifier ID properties with
+        # typed input properties. Ask RNA for the animatable path on that API.
+        inputs = getattr(getattr(mod, "properties", None), "inputs", None)
+        socket_input = getattr(inputs, socket, None)
+        if socket_input is None:
+            mod[socket] = bool(renderer["enabled"])
+            activation_path = f'modifiers["{mod.name}"]["{socket}"]'
+        else:
+            socket_input.value = bool(renderer["enabled"])
+            activation_path = socket_input.path_from_id("value")
         obj["unity_activation_switch"] = True
         if not renderer["component_enabled"] or any(
                 not n["unity_active_self"] for n in chain if n["unity_id"] not in animated):
             continue
-        for prop in ("hide_render", f'modifiers["{mod.name}"]["{socket}"]'):
+        for prop in ("hide_render", activation_path):
             curve = obj.driver_add(prop)
             driver = curve.driver
             driver.type = "SCRIPTED"

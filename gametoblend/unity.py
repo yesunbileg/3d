@@ -13,7 +13,7 @@ from UnityPy.streams import EndianBinaryReader
 
 from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
-from .effects import EFFECT_RENDERERS, capture_effect
+from .effects import EFFECT_RENDERERS, capture_effect, capture_light_evidence
 from .materials import WZ_CORE_WAR, material_approximations, plan_material
 from .textures import write_rgba_half
 
@@ -25,6 +25,7 @@ UNSUPPORTED_RENDERERS = {
     "CanvasRenderer", "VisualEffect",
 }
 SELECTABLE_RENDERERS = RENDERERS | EFFECT_RENDERERS | UNSUPPORTED_RENDERERS
+SELECTABLE_COMPONENTS = SELECTABLE_RENDERERS | {"Light"}
 FILE_TYPES = {"Texture2D": "Textures", "Sprite": "UI", "Font": "Fonts", "AudioClip": "Audio"}
 UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "TerrainData": "Environments"}
 
@@ -317,8 +318,8 @@ class Package:
                 self.refs[image_id]["stream"] = image["stream"]
             if image["wrap"] not in {0, 1}:
                 raise Hold(f"Texture {image['name']!r} uses unsupported wrap settings")
-            if usage == "packed":
-                image_id += "-packed"
+            if usage in {"packed", "sampled_color"}:
+                image_id += "-" + usage
                 image = image | {"id": image_id, "alpha_mode": "CHANNEL_PACKED"}
             self.images[image_id] = image
             return {"image": image_id, "scale": textures[slot]["scale"], "offset": textures[slot]["offset"]}
@@ -369,6 +370,11 @@ class Package:
                 self.effects.append(effect)
                 self.issues.extend(f"{obj.m_Name} {kind} PathID {comp.path_id}: {reason}"
                                    for reason in effect["reasons"])
+            elif kind == "Light":
+                try:
+                    self.effects.append(capture_light_evidence(self, game_object, comp, node))
+                except Exception as exc:
+                    self.issues.append(f"{obj.m_Name} Light PathID {comp.path_id}: {error_text(exc)}")
             elif kind == "LODGroup":
                 self.lod_components.append((comp, game_object, uid))
             elif kind in UNSUPPORTED_RENDERERS:
@@ -780,12 +786,19 @@ class Package:
             skin = renderer["skin"]
             if skin and not set(skin["bones"]) <= self.nodes.keys():
                 self.issues.append("Skin bones reference Transforms outside this asset")
+        lights = [effect for effect in self.effects if effect["source"]["class"] == "Light"]
         if not rendered and not self.issues:
-            self.issues.append("No reconstructable source mesh")
+            self.issues.append("Light-only assets have no verified Blender illumination adapter"
+                               if lights else "No reconstructable source mesh")
+            for effect in lights:
+                effect["status"] = "HOLD"
         if (any(b["path"] == "activation" for c in self.actions for b in c["curves"])
                 and rendered and not any(r["enabled"] for r in rendered)):
             self.issues.append("Activation asset has no initially visible source renderer for the thumbnail")
-        preview_reasons = []
+        preview_reasons = [
+            f"{effect['source']['file']} Light PathID {effect['source']['path_id']}: {effect['reasons'][0]}"
+            for effect in lights if effect["status"] == "PREVIEW"
+        ]
         for group in lod_groups:
             ref = group["source"]
             visibility = ("Static level 0 visibility" if group["enabled"] and group["levels"]
@@ -1051,7 +1064,7 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 if not matched:
                     matched = selected(graph.object_record(gm))
                 components = cache.components(gm)
-                useful |= any(comp.type.name in SELECTABLE_RENDERERS for comp in components)
+                useful |= any(comp.type.name in SELECTABLE_COMPONENTS for comp in components)
                 if not matched and any(selection.values()):
                     matched = cache.has_selected_dependency(components, selection)
                 stack.extend(graph.resolve(child) for child in transform.m_Children or [])

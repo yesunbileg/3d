@@ -82,8 +82,11 @@ def main(argv=None):
         if args.command == "analyze":
             print_json(analyze(args.source)[2])
         elif args.command == "index":
-            print_json(source_index(args.source, args.only, args.timeout, source_files=args.source_files,
-                                    material_preview=args.material_preview))
+            report = source_index(args.source, args.only, args.timeout, source_files=args.source_files,
+                                  material_preview=args.material_preview)
+            print_json(report)
+            if report.get("errors") and not any(report["summary"].get(status) for status in ("SOURCE_PASS", "INDEXED")):
+                return 2
         elif args.command == "run":
             if args.timeout < 1:
                 raise ValueError("--timeout must be at least one second")

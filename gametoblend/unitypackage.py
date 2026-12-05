@@ -282,7 +282,7 @@ class Materials:
             image = self.texture(target)
             if usage == "normal" and not image["authored_normal"]:
                 return None
-            if usage in {"normal", "packed"}:
+            if usage in {"normal", "packed", "sampled_color"}:
                 image = image | {"id": image["id"] + "-packed", "alpha_mode": "CHANNEL_PACKED"}
             images[image["id"]] = image
             link(self.reference(target, "Texture2D") | {"file_id": pointer["file_id"]}, slot)
@@ -308,6 +308,11 @@ def checked_source_files(directory):
 
 
 def prepare(root, staging, relative, *, external=None, only=None, index_only=False, preview=False):
+    """Keep embedded and companion FBX distinct; never infer an override by name.
+
+    A MaterialList prefab name must resolve against both sources before filtering.
+    Unassigned same-name models keep separate provenance and use their own FBX slots.
+    """
     archive = PackArchive(root / relative)
     cache = staging / data_hash(relative)[:20]
     cache.mkdir()
@@ -333,7 +338,7 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
         for guid in wanted:
             path = archive.assets[guid]
             suffix = path.suffix.casefold()
-            if suffix in TEXTURE_TYPES or suffix == ".fbx" and not external_models and selected(path):
+            if suffix in TEXTURE_TYPES or (suffix == ".fbx" and selected(path)):
                 extracted[guid] = raw / (guid + suffix)
     text_assets = {guid for guid in wanted if archive.assets[guid].suffix.casefold() in {".mat", ".shader"}}
     records = archive.read_assets(wanted, text_assets | set(internal_lists), extracted)
@@ -396,8 +401,12 @@ def prepare(root, staging, relative, *, external=None, only=None, index_only=Fal
     if not index_only:
         dump(library_path, library)
 
-    models = ([(None, PurePosixPath(path.relative_to(external).as_posix()), path) for path in external_models]
-              if external_models else [(guid, path, extracted.get(guid)) for guid, path in embedded])
+    models = [(guid, path, extracted.get(guid)) for guid, path in embedded]
+    models.extend(
+        (None, PurePosixPath(path.relative_to(external).as_posix()), path)
+        for path in external_models
+    )
+    models.sort(key=lambda model: (model[1].as_posix(), model[0] is None, model[0] or ""))
     model_names = Counter(path.stem for _, path, _ in models)
     for guid, path, local in models:
         if not selected(path):

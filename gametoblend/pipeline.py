@@ -1,4 +1,5 @@
 import itertools
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -250,6 +251,47 @@ def package_source_files(probe, source_files):
     return folder
 
 
+def validate_destinations(source, root, files, external, output, db, game_folder):
+    """Reject source destinations and existing hard-link aliases before writes."""
+    directories = [path for path in (source if source.is_dir() else None, external) if path]
+    for directory in directories:
+        if any(contained_path(directory, path) for path in (output, db, game_folder)):
+            raise ValueError("Choose an output and experience database outside the input and SourceFiles directories")
+    if not game_folder.is_relative_to(output):
+        raise ValueError("Library destination resolves outside the output")
+
+    # A single selected file does not prohibit unrelated sibling destinations,
+    # but the selected file and dependencies identified by analyze are input.
+    input_files = {root / relative for paths in files.values() for relative in paths}
+    if source.is_file():
+        input_files.add(source)
+    if db in input_files:
+        raise ValueError("Choose an experience database that is not an input file")
+
+    try:
+        db_stat = db.stat()
+    except FileNotFoundError:
+        return
+    if db_stat.st_nlink < 2 or not db.is_file():
+        return
+
+    def aliases_database(path):
+        try:
+            info = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return (info.st_dev, info.st_ino) == (db_stat.st_dev, db_stat.st_ino)
+
+    if any(aliases_database(path) for path in input_files):
+        raise ValueError("Choose an experience database that is not linked to an input file")
+    # Unrecognized files in an input directory are still user-owned data.
+    # Only walk these trees when an existing database has another hard link.
+    for directory in directories:
+        for parent, _, names in os.walk(directory, followlinks=False):
+            if any(aliases_database(Path(parent) / name) for name in names):
+                raise ValueError("Choose an experience database that is not linked to an input file")
+
+
 def run(
     source, output, db, permission, *, name=None, only=None, recovery=False, timeout=900,
     progress=print, recipe=None, material_preview=False, source_files=None,
@@ -262,14 +304,10 @@ def run(
     external = package_source_files(probe, source_files)
     output = Path(output).expanduser().resolve()
     db = Path(db).expanduser().resolve()
-    if source.is_dir() and (contained_path(source, output) or contained_path(source, db)):
-        raise ValueError("Choose an output and experience database outside the input directory")
-    output.mkdir(parents=True, exist_ok=True)
     project_name = name or (source.name if source.is_dir() else source.stem)
-    game_folder = output / safe_name(project_name)
-    game_folder.mkdir(exist_ok=True)
-    if not game_folder.resolve().is_relative_to(output) or (source.is_dir() and contained_path(source, game_folder)):
-        raise ValueError("Library destination resolves outside the output or inside the input")
+    game_folder = (output / safe_name(project_name)).resolve()
+    validate_destinations(source, root, probe["files"], external, output, db, game_folder)
+    game_folder.mkdir(parents=True, exist_ok=True)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     library_final = game_folder / run_id
     engine = probe["engine"]

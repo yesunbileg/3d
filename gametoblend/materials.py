@@ -109,8 +109,8 @@ def plan_material(
     emitter = normal = metallic_map = smoothness_map = None
     approximation = None
 
-    def pbr_texture(slot, usage="color"):
-        binding = resolve_texture(slot, usage) if usage != "color" else resolve_texture(slot)
+    def pbr_texture(slot, usage="sampled_color"):
+        binding = resolve_texture(slot, usage)
         if binding and shader in PBR_VARIANTS:
             # The Standard and URP Lit shaders sample these maps using the base-map UV transform.
             uv = textures.get(SHADERS[shader][0], {"scale": [1, 1], "offset": [0, 0]})
@@ -163,7 +163,9 @@ def plan_material(
             else:
                 reasons.append("Normal texture lacks verified authored tangent-space encoding")
 
-    base = resolve_texture(texture_slot) if texture_slot in active else None
+    # Unity samples RGB and alpha separately. This also matters when albedo
+    # alpha feeds cutout or smoothness through its own material graph branch.
+    base = resolve_texture(texture_slot, "sampled_color") if texture_slot in active else None
     tint = colors.get(color_slot, WHITE)
     opacity = cutout_opacity(shader, combined, keywords, base, tint)
     if approximation:

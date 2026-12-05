@@ -286,3 +286,28 @@ def capture_effect(package, game_object, reader, node, components, runtime_contr
         effect["reasons"].append(error_text(exc))
     effect["status"] = "HOLD" if effect["reasons"] else "SUPPORTED"
     return source_value(effect)
+
+
+def capture_light_evidence(package, game_object, reader, node):
+    """Keep source illumination evidence; do not guess Blender light units."""
+    source = package.graph.reference(reader)
+    package.link(game_object, "light", reader)
+    package.require_owner(reader, game_object)
+    light = package.graph.get(reader)
+    rgba = getattr(light, "m_Color", None)
+    return source_value({
+        "source": source,
+        "game_object": package.graph.reference(game_object),
+        "transform": node["id"],
+        "status": "PREVIEW",
+        "initially_enabled": bool(light.m_Enabled and node["active"]),
+        "source_properties": {
+            "enabled": bool(light.m_Enabled),
+            "type": int(light.m_Type) if light.m_Type is not None else None,
+            "rgba": [getattr(rgba, name) for name in "rgba"] if rgba is not None else None,
+            "intensity": getattr(light, "m_Intensity", None),
+            "range": getattr(light, "m_Range", None),
+            "spot_angle": getattr(light, "m_SpotAngle", None),
+        },
+        "reasons": ["Static Unity light settings are preserved; Blender illumination is not reconstructed"],
+    })
