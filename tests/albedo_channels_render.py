@@ -13,7 +13,7 @@ scene = bpy.context.scene
 material = next(m for m in bpy.data.materials if m.get("unity_name") == "Panel Finish")
 graph = material.node_tree
 shader = graph.nodes["GameToBlend Shader"]
-base = graph.nodes["Source Base Texture"]
+base = graph.nodes["Source Emission Texture" if variant == "emission" else "Source Base Texture"]
 assert base.image.packed_file
 (directory / "material.json").write_text(json.dumps({
     "alpha_mode": base.image.alpha_mode, "color_space": base.image.colorspace_settings.name,
@@ -51,7 +51,12 @@ def render(socket, name):
     bpy.ops.render.render(write_still=True)
 
 
-render(shader.inputs["Base Color"].links[0].from_socket, "albedo.png")
-if variant != "opaque":
-    key = "Alpha" if variant == "cutout" else "Roughness"
-    render(shader.inputs[key].links[0].from_socket, "data.png")
+if variant == "emission":
+    (directory / "emission-source.png").write_bytes(base.image.packed_file.data)
+    emission.inputs["Strength"].default_value = shader.inputs["Emission Strength"].default_value
+    render(shader.inputs["Emission Color"].links[0].from_socket, "emission.png")
+else:
+    render(shader.inputs["Base Color"].links[0].from_socket, "albedo.png")
+    if variant != "opaque":
+        key = "Alpha" if variant == "cutout" else "Roughness"
+        render(shader.inputs[key].links[0].from_socket, "data.png")

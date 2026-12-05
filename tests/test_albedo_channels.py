@@ -72,3 +72,58 @@ def test_albedo_rgb_and_alpha_survive_reopened_blend(tmp_path, monkeypatch, requ
         a, b = pixels("data.png")
         assert a == pytest.approx((170,) * 3, abs=1)  # linear 1 - .6 * 1 -> sRGB
         assert b == (255,) * 3                      # linear 1 - .6 * 0
+
+
+@pytest.mark.parametrize("shader_name", ["Standard", "Universal Render Pipeline/Lit"])
+def test_emission_rgb_is_independent_of_alpha(tmp_path, monkeypatch, required_blender, shader_name):
+    serialize = fixture.serialize
+
+    def emission_source(objects, *args, **kwargs):
+        objects = deepcopy(objects)
+        if 41 in objects:
+            panel = objects[41][1]
+            panel["m_ValidKeywords"] = ["_EMISSION"]
+            props = panel["m_SavedProperties"]
+            base = props["m_TexEnvs"][0][1]
+            if shader_name != "Standard":
+                props["m_TexEnvs"][0] = ("_BaseMap", base)
+                props["m_Colors"][0] = ("_BaseColor", props["m_Colors"][0][1])
+            props["m_Colors"].append(("_EmissionColor", dict(r=1, g=1, b=1, a=1)))
+            # Reuse the same underlying texture as albedo so different uses
+            # cannot accidentally overwrite one another's sampling settings.
+            props["m_TexEnvs"].append(("_EmissionMap", deepcopy(base)))
+        if 100 in objects:
+            texture = objects[100][1]
+            payload = bytes(channel for _ in range(32) for x in range(32)
+                            for channel in (*RGB, (0, 128, 255)[min(x // 11, 2)]))
+            texture.update({"image data": payload, "m_CompleteImageSize": len(payload),
+                            "m_StreamData": {"offset": 0, "size": 0, "path": ""}})
+        return serialize(objects, *args, **kwargs)
+
+    monkeypatch.setattr(fixture, "serialize", emission_source)
+    source = fixture.make_fixture(tmp_path / "input", shader_name=shader_name)
+    library, index = run(source, tmp_path / "out", tmp_path / "history.db",
+                         "Original synthetic emission channel fixture", only="Survey Beacon",
+                         material_preview=True)
+    asset, = index["entries"]
+    assert asset["status"] == "PREVIEW", asset
+    result = subprocess.run(
+        [str(required_blender), "-b", "--factory-startup", "--disable-autoexec", "-t", "1",
+         "--python-exit-code", "73", "--python", str(Path(__file__).with_name("albedo_channels_render.py")),
+         "--", str(library / asset["file"]), str(tmp_path), "emission"],
+        env={**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"),
+             "XDG_CONFIG_HOME": str(tmp_path / "config")},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+    points = ((10, 32), (32, 32), (54, 32))
+    with Image.open(tmp_path / "emission.png") as rendered:
+        samples = [rendered.convert("RGB").getpixel(point) for point in points]
+    print(shader_name, "emission RGB by alpha 0/128/255:", samples)
+    assert samples == [pytest.approx(RGB, abs=1)] * 3, samples
+    with Image.open(tmp_path / "emission-source.png") as packed:
+        assert [packed.convert("RGBA").getpixel((x, 16)) for x in (5, 16, 27)] == [
+            (*RGB, alpha) for alpha in (0, 128, 255)
+        ]
+    metrics = json.loads((tmp_path / "material.json").read_text())
+    assert metrics == {"alpha_mode": "CHANNEL_PACKED", "color_space": "sRGB", "alpha_linked": False}

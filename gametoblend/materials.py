@@ -189,14 +189,15 @@ def plan_material(
                     # In this RGB preview, alpha is not connected. Keep it from
                     # dimming the sampled color via Blender's straight-alpha handling.
                     # The packed image variant preserves source bytes and color space.
-                    usage = "packed" if wz_core_war else "color"
+                    rgb_only = wz_core_war or (shader in PBR_VARIANTS and emission_slot == "_EmissionMap")
+                    usage = "packed" if rgb_only else "color"
                     emitter = {
                         "color": colors[glow], "strength": combined.get(strength, 1),
                         "texture": pbr_texture(emission_slot, usage) if emission_slot else None,
                     }
                     approximation["emission"] = {"color_property": glow, "texture_slot": emission_slot,
                                                   "strength_property": strength}
-                    if wz_core_war:
+                    if rgb_only:
                         approximation["emission"]["preview_texture_alpha"] = "not_sampled"
                     mapped.add(emission_slot)
         normal_slot = None

@@ -71,7 +71,8 @@ def test_wz_base_and_emission_preserve_shared_rgba_srgb_without_sampling_alpha(t
     assert spec["dependencies"][base.removesuffix("-packed")]["path_id"] == "104"
 
 
-def test_standard_emission_keeps_its_existing_color_role():
+@pytest.mark.parametrize(("slot", "usage"), [("_EmissionMap", "packed"), ("_Emission_Texture", "color")])
+def test_standard_emission_uses_independent_rgb_only_for_its_authored_slot(slot, usage):
     texture = {"reference": ["0", "1"], "scale": [1, 1], "offset": [0, 0]}
     bindings = []
 
@@ -81,8 +82,8 @@ def test_standard_emission_keeps_its_existing_color_role():
 
     plan_material(
         "material", "Standard surface", "Standard", "shader",
-        textures={"_MainTex": texture, "_EmissionMap": texture},
+        textures={"_MainTex": texture, slot: texture},
         floats={}, ints={}, colors={"_EmissionColor": (1, 1, 1, 1)},
         keywords=["_EMISSION"], render_queue=-1, preview=True, resolve_texture=resolve,
     )
-    assert bindings == [("_EmissionMap", "color"), ("_MainTex", "packed")]
+    assert bindings == [(slot, usage), ("_MainTex", "packed")]
