@@ -22,6 +22,7 @@ PBR_VARIANTS = {
 ALBEDO_ALPHA_KEYWORD = "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A"
 URP_LIT = "Universal Render Pipeline/Lit"
 WHITE = (1, 1, 1, 1)
+AO_SHADOW = "Custom/AO shadow"
 WZ_CORE_WAR = "Custom/Standalone/WzCoreWar"
 # Do not expand by prefix: blinking, layered and transparent variants
 # require distinct source evidence and do not share this preview contract.
@@ -89,6 +90,13 @@ def plan_material(
     material_id, label, shader, shader_id, *, textures, floats, ints, colors, keywords,
     render_queue, preview, resolve_texture, shader_properties=None,
 ):
+    if shader == AO_SHADOW:
+        # The source pass blends procedural sphere AO against the scene;
+        # a serialized legacy _Color is not an authored surface color.
+        raise Hold(
+            f"Material {label!r}: Unsupported shader {shader!r}; sphere-driven ambient occlusion "
+            "and transparent compositing require Unity runtime verification"
+        )
     supported = shader in SHADERS
     texture_slot, color_slot, unlit = SHADERS.get(shader, (None, None, False))
     declarations = TYPED_PREVIEW_PROPERTIES.get(shader)
