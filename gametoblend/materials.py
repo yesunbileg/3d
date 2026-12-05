@@ -41,6 +41,10 @@ TYPED_PREVIEW_PROPERTIES = {
 }
 
 
+class UnsupportedAOShadow(Hold):
+    """The exact serialized Custom/AO shadow pass cannot be mapped."""
+
+
 def resolve_property(label, role, candidates, available):
     matches = [key for key in candidates if key in available]
     if not matches:
@@ -108,7 +112,7 @@ def plan_material(
     if shader == AO_SHADOW:
         # The source pass blends procedural sphere AO against the scene;
         # a serialized legacy _Color is not an authored surface color.
-        raise Hold(
+        raise UnsupportedAOShadow(
             f"Material {label!r}: Unsupported shader {shader!r}; sphere-driven ambient occlusion "
             "and transparent compositing require Unity runtime verification"
         )

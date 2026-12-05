@@ -7,7 +7,7 @@ import tempfile
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from . import __version__
@@ -29,16 +29,30 @@ HOLD_MESSAGES = {
 }
 CATALOG_NAMESPACE = uuid.UUID("afeb2301-a8fe-450e-ace1-738a5266d9d3")
 RECOVERY_MODEL = TOOL_DIR / "AssetStudioMod" / "AssetStudioModCLI"
+DECODER_PACKAGES = ("UnityPy", "Pillow", "PyYAML", "texture2ddecoder", "etcpak", "astc-encoder-py",
+                    "lz4", "fmod_toolkit")
 
 
 def toolchain():
     blender = blender_executable()
     if blender:
         result = subprocess.run([blender, "--version"], capture_output=True, text=True, timeout=15, check=True)
-        blender_version = result.stdout.splitlines()[0].strip()
+        lines = result.stdout.splitlines()
+        blender_version = lines[0].strip()
+        build = next((line.strip().partition(":")[2].strip() for line in lines[1:]
+                      if line.strip().startswith("build hash:")), None)
+        if build:
+            blender_version += f" ({build})"
     else:
         blender_version = "Blender unavailable"
-    return f"{blender_version} / UnityPy {version('UnityPy')}"
+    components = [blender_version, f"Python {'.'.join(map(str, sys.version_info[:3]))}"]
+    for package in DECODER_PACKAGES:
+        try:
+            installed = version(package)
+        except PackageNotFoundError:
+            installed = "unavailable"
+        components.append(f"{package} {installed}")
+    return " / ".join(components)
 
 
 def revision():
@@ -80,7 +94,18 @@ def install_outputs(entries, final, staging):
                     entry["duplicate_of"] = existing["id"]
                 else:
                     destination = final / entry["category"] / (name + filename.suffix)
-                    shutil.copyfile(filename, destination)
+                    # Do not expose partial bytes or replace a completed file until
+                    # the copy on the destination filesystem has the recorded hash.
+                    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix=".media-",
+                                                     suffix=".tmp", delete=False) as pending:
+                        temporary = Path(pending.name)
+                    try:
+                        shutil.copyfile(filename, temporary)
+                        if file_hash(temporary) != sha:
+                            raise Hold("Copied media SHA-256 changed before publication")
+                        temporary.replace(destination)
+                    finally:
+                        temporary.unlink(missing_ok=True)
                     entry["file"] = destination.relative_to(final).as_posix()
                     by_hash[key] = entry
                 entry["sha256"] = sha
@@ -202,8 +227,18 @@ def compile_assets(entries, stage, library, category_ids, experience, run_id, to
 
 
 def recover_fbx(stage, library, root, selected_file, only, timeout, progress):
-    if not RECOVERY_MODEL.is_file():
-        return {"status": "HOLD", "reason": f"AssetStudioMod CLI is unavailable at {RECOVERY_MODEL}"}
+    report = library / "HOLD" / "assetstudio-recovery.json"
+
+    def report_hold(code, reason, exports):
+        result = {"status": "HOLD", "code": code, "reason": reason, "exports": exports}
+        dump(report, result)
+        progress(f"AssetStudio recovery HOLD: {reason} See HOLD/{report.name}.")
+        return result
+
+    if not RECOVERY_MODEL.is_file() or not shutil.which(str(RECOVERY_MODEL)):
+        return report_hold("tool_unavailable",
+                           f"AssetStudioMod CLI is missing or not executable at {RECOVERY_MODEL}. "
+                           "Run ./bin/setup --unity-tools with a writable GAMETOBLEND_TOOLS directory.", [])
     requests = (
         ("objects", ["--mode", "splitObjects", "--fbx-animation", "auto"]),
         ("animators", ["--mode", "animator", "--fbx-animation", "auto"]),
@@ -234,9 +269,11 @@ def recover_fbx(stage, library, root, selected_file, only, timeout, progress):
             shutil.copyfile(path, target)
             files.append(target.relative_to(library).as_posix())
         exports.append({"mode": key, "exit": status, "files": files, "log": log.relative_to(library).as_posix()})
-    result = {"status": "HOLD", "reason": "FBX recovery assets require original source and Blender validation", "exports": exports}
-    dump(library / "HOLD" / "assetstudio-recovery.json", result)
-    return result
+    if any(export["exit"] != 0 for export in exports):
+        return report_hold("worker_failed", "At least one AssetStudioMod export failed; check its log.", exports)
+    if not any(Path(file).suffix.casefold() == ".fbx" for export in exports for file in export["files"]):
+        return report_hold("no_fbx", "AssetStudioMod produced no FBX; check the source, filter and export logs.", exports)
+    return report_hold("validation_required", "FBX recovery assets require original source and Blender validation.", exports)
 
 
 def package_source_files(probe, source_files):
@@ -325,14 +362,24 @@ def run(
             entries = extraction["entries"]
             index["inventory"] = extraction["inventory"]
             index["profile"]["unity_versions"] = extraction["unity_versions"]
+            input_diagnostics = extraction.get("input_diagnostics", [])
+            if input_diagnostics:
+                index["input_diagnostics"] = input_diagnostics
+                for diagnostic in input_diagnostics:
+                    progress(f"{diagnostic['source']}: {diagnostic['reason']}")
+            selected_native = {probe["selected_file"]} if probe["selected_file"] else set(config.get("unity-native", []))
+            unsupported_scenes = {item["source"] for item in input_diagnostics
+                                  if item["code"] == "unsupported_unity_streamed_scene"}
+            scene_only = bool(selected_native and selected_native <= unsupported_scenes
+                              and not config.get("unity-package"))
             entries.extend(issue_entry("unreadable", item["source"], item["reason"]) for item in extraction["errors"])
             entries.extend(issue_entry("unreadable", file, HOLD_MESSAGES["unity-unreadable"])
                            for file in config.get("unity-unreadable", []))
-            if not entries:
+            if not entries and not scene_only:
                 entries.append(issue_entry("empty", source.name, "No supported assets matched this input or filter"))
             attempts = compile_assets(entries, staging, library, category_ids, store, run_id, tools, rev, recipe, timeout, progress,
                                       warn_history)
-            if recovery and config.get("unity-native"):
+            if recovery and config.get("unity-native") and not scene_only:
                 index["recovery"] = recover_fbx(staging, library, root, probe["selected_file"], only, timeout, progress)
         else:
             entries = [issue_entry(engine, source.name, HOLD_MESSAGES[engine])]

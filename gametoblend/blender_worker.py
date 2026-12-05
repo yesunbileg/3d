@@ -793,7 +793,11 @@ def material_list_options(label, library):
 def import_package_fbx(spec, stage, lib):
     model = artifact(stage, spec["fbx"])
     check(file_hash(model) == spec["asset"]["source"]["sha256"], "Staged FBX differs from source")
-    bpy.ops.import_scene.fbx(filepath=str(model), use_image_search=False, use_custom_props=False)
+    # Blender's default shifts all imported FBX key times by one frame. Use
+    # the FBX timestamp origin instead of forcing any take to start on frame 1.
+    anim_offset = 0.0
+    bpy.ops.import_scene.fbx(filepath=str(model), use_image_search=False, use_custom_props=False,
+                            anim_offset=anim_offset)
     for obj in list(bpy.context.scene.objects):
         if lib not in obj.users_collection:
             lib.objects.link(obj)
@@ -804,6 +808,22 @@ def import_package_fbx(spec, stage, lib):
     check(meshes, "FBX contains no polygon mesh")
     spec["fbx_signature"] = fbx_signature(lib)
     armatures = [obj for obj in lib.objects if obj.type == "ARMATURE"]
+    scene = bpy.context.scene
+    action_ranges = {action.name: list(action.frame_range) for action in bpy.data.actions}
+    if action_ranges:
+        earliest = min(span[0] for span in action_ranges.values())
+        latest = max(span[1] for span in action_ranges.values())
+        # Keep keys outside the scene's supported range intact; expand playback
+        # to cover the imported keys wherever Blender allows it.
+        minimum = scene.bl_rna.properties["frame_start"].hard_min
+        scene.frame_start = min(scene.frame_start, max(minimum, math.floor(earliest)))
+        scene.frame_end = max(scene.frame_end, min(MAX_FRAME, math.ceil(latest)))
+    timing = {
+        "anim_offset": anim_offset, "fps": scene.render.fps, "fps_base": scene.render.fps_base,
+        "action_ranges": action_ranges, "playback_range": [scene.frame_start, scene.frame_end],
+    }
+    spec["fbx_timing"] = timing
+    lib["fbx_timing"] = encode(timing)
     spec["fbx_import"] = {
         "meshes": len(meshes), "armatures": len(armatures),
         "bones": sum(len(obj.data.bones) for obj in armatures), "actions": len(bpy.data.actions),
@@ -1535,6 +1555,12 @@ def validate(spec, destination, catalog):
     verify_preview_center(lib.objects)
     if spec.get("fbx"):
         check(fbx_signature(lib) == spec["fbx_signature"], "FBX geometry, transform, rig or actions changed during packaging")
+        scene = bpy.context.scene
+        timing = spec["fbx_timing"]
+        check(lib.get("fbx_timing") == encode(timing)
+              and [scene.frame_start, scene.frame_end] == timing["playback_range"]
+              and scene.render.fps == timing["fps"] and scene.render.fps_base == timing["fps_base"],
+              "FBX frame rate or playback timing changed")
         check(lib["fbx_material_slots"] == encode(spec["material_bindings"]), "Source FBX material slot evidence changed")
         for name, binding in spec["material_bindings"].items():
             slots = [slot.material.get("unity_id") if slot.material else None for slot in lib.objects[name].material_slots]
@@ -1692,6 +1718,7 @@ def main(argv):
                 result["provenance"] = {
                     "material_approximations": material_approximations(spec["materials"]),
                     "material_bindings": spec["material_bindings"], "fbx_import": spec["fbx_import"],
+                    "fbx_timing": spec["fbx_timing"],
                     "dependencies": spec["dependencies"], "edges": spec["edges"],
                 }
             results.append(result)

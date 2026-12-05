@@ -5,7 +5,6 @@ import pytest
 
 from gametoblend.common import file_hash
 from gametoblend.indexing import source_index
-from gametoblend.isolation import blender_executable
 from gametoblend.pipeline import run
 from tests.fixture import bundle, CAB, filled, game_object, material, ptr, serialize, transform, vec, version_tree
 
@@ -162,9 +161,7 @@ def test_particle_mesh_renderer_serialized_evidence(tmp_path):
 
 
 @pytest.mark.parametrize("recipe", ["pack-images-v1", "pack-all-v1"])
-def test_effect_line_round_trip_and_hold_report(tmp_path, recipe):
-    if not blender_executable():
-        pytest.skip("Blender is unavailable")
+def test_effect_line_round_trip_and_hold_report(tmp_path, recipe, required_blender):
     source = fixture(tmp_path)
     old_hash = file_hash(source)
     library, index = run(source, tmp_path / "out", tmp_path / "history.db",
@@ -184,7 +181,7 @@ def test_effect_line_round_trip_and_hold_report(tmp_path, recipe):
         assert "file" not in entry
 
 
-def test_disabled_line_renderer_preserves_viewport_state(tmp_path):
+def test_disabled_line_renderer_preserves_viewport_state(tmp_path, required_blender):
     from gametoblend.isolation import worker
 
     source = fixture(tmp_path, line_enabled=False)
@@ -194,7 +191,7 @@ def test_disabled_line_renderer_preserves_viewport_state(tmp_path):
     assert line["status"] == "READY" and "static_viewport_visibility" in line["qa"]
     assert not line["effects"][0]["initially_enabled"]
     sample = 'import bpy; line, = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]; assert line.hide_render and not line.visible_get()'
-    blender = blender_executable()
+    blender = required_blender
     log = tmp_path / "line-visibility.log"
     status = worker([blender, "-b", "--threads", "2", "--disable-autoexec", library / line["file"],
                      "--python-exit-code", "90", "--python-expr", sample], tmp_path, log, extras=(blender.parent,))

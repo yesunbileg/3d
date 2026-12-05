@@ -13,7 +13,7 @@ from gametoblend.unitypackage import prepare
 stage = Path(sys.argv[1])
 request = read(stage / "input.json")
 root = Path("/game-input")
-entries, inventory, versions, errors = [], Counter(), [], []
+entries, inventory, versions, errors, input_diagnostics = [], Counter(), [], [], []
 if request["files"].get("unity-native"):
     try:
         native = extract(root, stage, request["files"], request.get("only"), request.get("selected_file"),
@@ -25,6 +25,7 @@ if request["files"].get("unity-native"):
         inventory.update(native["inventory"])
         versions.extend(native["unity_versions"])
         errors.extend(native["errors"])
+        input_diagnostics.extend(native["input_diagnostics"])
 
 external = Path(request["source_files"]) if request.get("source_files") else None
 for relative in request["files"].get("unity-package", []):
@@ -37,4 +38,6 @@ for relative in request["files"].get("unity-package", []):
         entries.extend(assets)
         inventory.update(count)
 result = {"entries": entries, "inventory": dict(inventory), "unity_versions": versions, "errors": errors}
+if input_diagnostics:
+    result["input_diagnostics"] = input_diagnostics
 dump(stage / "extraction.json", result)

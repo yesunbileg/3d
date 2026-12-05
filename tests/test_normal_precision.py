@@ -4,13 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from gametoblend.isolation import blender_executable
 
-
-def test_recover_normal_encoding_without_relaxing_comparison(tmp_path):
-    blender = blender_executable()
-    if blender is None:
-        pytest.skip("Blender not installed")
+def test_recover_normal_encoding_without_relaxing_comparison(tmp_path, required_blender):
+    blender = required_blender
     probe = tmp_path / "probe.py"
     probe.write_text("""
 import sys

@@ -143,6 +143,15 @@ Blender эхлээд FBX-ийг импортлоод material-уудыг хол�
 
 - PREVIEW material-ийн баталгаажаагүй texture slot-уудыг shader input руу таамгаар холбохгүй. Эхийн pointer-оор олдсон decoded зураг, UV scale/offset, alpha channel-ийг тусдаа unconnected texture node-д pack хийнэ. Олдохгүй slot болон шалтгааныг material approximation-д бүртгэнэ.
 
+## Хэсэгчилсэн preview ба оношлогоо
+
+- `--material-preview` нь тусгаарлагдсан, статик `ShadowPlane`-ийн unsupported AO renderer-ийг зөвхөн эх холбоосууд нь аюулгүй үед орхино. Хассан GameObject, MeshRenderer PathID ба шалтгаан `PREVIEW` тайланд байна. Runtime холбоос, skin, animation эсвэл LOD тодорхойгүй үед `HOLD` хэвээр.
+- Нэг Animator дээр зөв холбогдсон Action болон огт таарахгүй packed Transform clip хамт байвал зөв Action-ийг гаргаж, нөгөөг `omitted_source_actions`-д тэмдэглэнэ. Хэсэгчлэн таарсан, зөрчилтэй эсвэл runtime-only clip-ийг таамаглахгүй.
+- FBX Action-ийн source frame origin-ийг хадгална. `fbx_timing` нь frame range ба FPS-ийг хадгална. Fractional FPS эсвэл бусад exporter-ийн бүх playback баталгаажаагүй.
+- Unity-ийн serialized flag-аар танигдсан streamed scene bundle болон `--only` match-ийг тогтоох боломжгүй уншилтын алдаа `input_diagnostics`-д бичигдэнэ. Эдгээр нь баталгаатай хөрвүүлсэн asset биш.
+- `--recovery` нь AssetStudioMod-ийн log болон `HOLD/assetstudio-recovery.json`-ийг хадгална. FBX үүссэн эсвэл tool exit 0 болсон нь rig/geometry/Action зөв гэсэн үг биш.
+- Recipe qualification нь Blender build, Python болон ашигласан decoder-ийн хувилбараар тусдаа. Орчин солигдвол хуучин qualification-ийг дахин ашиглахгүй.
+
 ## Лиценз
 
 GameToBlend-ийн код, баримт бичиг [MIT лицензтэй](LICENSE). Тусдаа `Source` репо,

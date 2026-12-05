@@ -10,14 +10,14 @@ from PIL import Image
 from UnityPy.enums import TextureFormat
 from UnityPy.enums.MeshTopology import MeshTopology
 from UnityPy.exceptions import TypeTreeError
-from UnityPy.files import SerializedFile
+from UnityPy.files import BundleFile, SerializedFile
 from UnityPy.helpers.MeshHelper import MeshHandler
 from UnityPy.streams import EndianBinaryReader
 
 from .animation import TRANSFORM_BINDINGS, channel_sample, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash
 from .effects import EFFECT_RENDERERS, capture_effect
-from .materials import TYPED_PREVIEW_PROPERTIES, material_approximations, plan_material
+from .materials import TYPED_PREVIEW_PROPERTIES, UnsupportedAOShadow, material_approximations, plan_material
 from .textures import write_rgba_half
 
 
@@ -34,9 +34,21 @@ UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "Terra
 # Best-effort name/dependency discovery skips known input-decoding failures,
 # not arbitrary programming errors; conversion diagnoses the selected roots.
 DISCOVERY_READ_ERRORS = (ValueError, EOFError, StructError, TypeTreeError)
+STREAMED_SCENE_MARKER = "m_IsStreamedSceneAssetBundle"
+STREAMED_SCENE_CODE = "unsupported_unity_streamed_scene"
 
 # Unity's packed order IDs are XYZ, XZY, YZX, YXZ, ZXY, ZYX. Blender uses the swapped Y/Z basis.
 PACKED_EULER_MODES = {0: "XZY", 1: "XYZ", 2: "ZYX", 3: "ZXY", 4: "YXZ", 5: "YZX"}
+
+class UnboundPackedTake(Hold):
+    """Supported Transform tracks whose paths are all absent from this owner."""
+
+    def __init__(self, name, bindings):
+        self.name = name
+        self.bindings = bindings
+        missing = ", ".join(sorted({binding["path_hash"] for binding in bindings}))
+        super().__init__(f"Clip {name!r} path(s) {missing} matches 0 Transforms under its source Animator")
+
 
 def values(value, names="xyz"):
     if isinstance(value, dict):
@@ -139,6 +151,29 @@ def audio_suffix(data):
     raise Hold("Unrecognized original audio payload")
 
 
+def streamed_scene_evidence(bundle):
+    """Identify a scene bundle by its serialized AssetBundle flags, not its name."""
+    if not isinstance(bundle, BundleFile):
+        return []
+    flags = []
+    pending = [((), bundle)]
+    while pending:
+        chain, node = pending.pop()
+        if isinstance(node, SerializedFile):
+            marker = getattr(node.assetbundle, STREAMED_SCENE_MARKER, None)
+            if marker is True or marker is False:
+                flags.append({
+                    "container_chain": list(chain),
+                    "field": STREAMED_SCENE_MARKER,
+                    "value": marker,
+                })
+        else:
+            pending.extend(((*chain, name), child) for name, child in getattr(node, "files", {}).items())
+    # If one physical bundle advertises both kinds, preserve the current strict
+    # extraction path instead of discarding known ordinary asset metadata.
+    return flags if flags and all(flag["value"] for flag in flags) else []
+
+
 class UnityGraph:
     def __init__(self, root, names):
         self.env = UnityPy.Environment(path=str(root))
@@ -148,6 +183,7 @@ class UnityGraph:
         self.serialized = defaultdict(list)
         self.readers = []
         self.errors = []
+        self.input_diagnostics = []
         self.objects = {}
         self.containers = defaultdict(set)
 
@@ -166,6 +202,15 @@ class UnityGraph:
         for name in names:
             try:
                 loaded = self.env.load_file(str(root / name))
+                scene = streamed_scene_evidence(loaded)
+                if scene:
+                    self.input_diagnostics.append({
+                        "source": name,
+                        "code": STREAMED_SCENE_CODE,
+                        "reason": "Streamed Unity scene bundle is unsupported; select ordinary asset bundles.",
+                        "evidence": scene,
+                    })
+                    continue
                 index(loaded, name)
                 if loaded is None or (isinstance(loaded, EndianBinaryReader) and
                                       not name.casefold().endswith((".ress", ".resource"))):
@@ -265,11 +310,14 @@ class Package:
         self.images = {}
         self.actions = []
         self.held_actions = []
+        self.omitted_source_actions = []
         self.effects = []
         self.lights = []
         self.lod_components = []
         self.lod_renderers = set()
         self.lod_effect_owners = {}
+        self.shadow_candidates = []
+        self.has_scripted_components = False
         self.animators = []
         self.legacy = []
         self.issues = []
@@ -426,7 +474,9 @@ class Package:
         game_object, gid = self.target(reader, "game_object", item.m_GameObject, "GameObject")
         obj = self.graph.get(game_object)
         components = self.cache.components(game_object)
-        runtime_controlled |= any(comp.type.name in {"MonoBehaviour", "Animation", "Animator"} for comp in components)
+        kinds = {comp.type.name for comp in components}
+        self.has_scripted_components |= "MonoBehaviour" in kinds
+        runtime_controlled |= bool(kinds & {"MonoBehaviour", "Animation", "Animator"})
         matched = [ref for ref in components if ref.type.name in {"Transform", "RectTransform"}]
         if matched != [reader]:
             raise Hold(f"GameObject {obj.m_Name!r} has an invalid Transform binding")
@@ -442,7 +492,12 @@ class Package:
             if kind in RENDERERS:
                 renderer_id = self.link(game_object, "renderer", comp)
                 try:
-                    self.renderer(comp, node, game_object, components, renderer_id)
+                    shadow_candidate = (
+                        self.cache.material_preview and node["active"] and parent is not None
+                        and obj.m_Name == "ShadowPlane" and not item.m_Children and not runtime_controlled
+                        and len(components) == 3 and kinds == {"Transform", "MeshFilter", "MeshRenderer"}
+                    )
+                    self.renderer(comp, node, game_object, components, renderer_id, shadow_candidate=shadow_candidate)
                 except Exception as exc:
                     self.issues.append(f"{obj.m_Name} {kind}: {error_text(exc)}")
             elif kind in {"Animation", "Animator"}:
@@ -496,7 +551,7 @@ class Package:
                        f"in {wanted['file']}")
         return obj
 
-    def renderer(self, reader, node, game_object, components, renderer_id):
+    def renderer(self, reader, node, game_object, components, renderer_id, *, shadow_candidate=False):
         obj = self.require_owner(reader, game_object)
         self.lod_renderers.add(renderer_id)
         batch = getattr(obj, "m_StaticBatchInfo", None)
@@ -515,12 +570,19 @@ class Package:
         source_mesh, mesh_id = self.target(owner, "mesh", mesh_owner.m_Mesh, "Mesh")
         self.cache.used_meshes.add(mesh_id)
         mesh = self.mesh(source_mesh)
-        materials = []
+        materials, shadow_errors = [], []
         if len(obj.m_Materials) != mesh["submeshes"]:
             raise Hold("Material slot count differs from Unity submesh count")
         for index, pointer in enumerate(obj.m_Materials):
             material, mid = self.target(reader, f"material[{index}]", pointer, "Material")
-            self.material(material)
+            try:
+                self.material(material)
+            except UnsupportedAOShadow as exc:
+                if (not shadow_candidate or not obj.m_Enabled or mesh["blend_shapes"]
+                        or any(mesh["skin_data"].values())):
+                    raise
+                shadow_errors.append(exc)
+                continue
             converted = self.materials[mid]
             emission = converted["emission"]
             has_texture = (converted["base"] or converted["normal"] or converted["metallic_map"]
@@ -528,6 +590,11 @@ class Package:
             if has_texture and "UV0" not in mesh["uvs"]:
                 raise Hold("A textured material has no source UV0 layer")
             materials.append(mid)
+        if shadow_errors:
+            if materials:
+                raise shadow_errors[0]
+            self.shadow_candidates.append((node["id"], renderer_id, str(shadow_errors[0])))
+            return
         skin = None
         morph_only = False
         shape_weights = [0.] * len(mesh["blend_shapes"])
@@ -721,13 +788,31 @@ class Package:
             self.used_clips.add(clip_id)
             effective, effective_id = overrides.get(clip_id, (clip, clip_id))
             takes[effective_id] = effective
+        omitted = []
+        validated = False
         for clip_id, clip in takes.items():
+            if animator.m_HasTransformHierarchy is False:
+                continue
             try:
-                if animator.m_HasTransformHierarchy is not False:
-                    self.action(clip, clip_id, root_id, component)
+                self.action(clip, clip_id, root_id, component)
+                validated = True
+            except UnboundPackedTake as exc:
+                omitted.append({
+                    "name": exc.name, "source": self.refs[clip_id], "owner": self.refs[root_id],
+                    "owner_component": self.refs[self.graph.identity(component)],
+                    "unmatched_bindings": exc.bindings, "playback_validation": "not_run",
+                    "reason": str(exc),
+                })
             except Exception as exc:
                 source = self.graph.reference(clip)
                 self.issues.append(f"{source['file']} PathID {source['path_id']}: {error_text(exc)}")
+        for take in omitted:
+            ref = take["source"]
+            if validated:
+                self.omitted_source_actions.append(take)
+            else:
+                self.issues.append(f"{ref['file']} PathID {ref['path_id']}: {take['reason']}; "
+                                   "no independently bound take remains for this Animator")
 
     def packed_action(self, clip, clip_id, root_id, component=None):
         muscle = clip.m_MuscleClip
@@ -783,10 +868,35 @@ class Package:
                 paths[crc32(path.encode("utf-8"))].append((uid, path))
                 stack.append((uid, path))
 
+        unbound = {}
+        # Only an entirely unbound, otherwise supported Transform take can be
+        # omitted. A partial, ambiguous, or runtime-dependent take remains HOLD.
+        if not unqualified_loop and not generic_root:
+            for target, _ in decoded:
+                kind = target.typeID or target.classID
+                path_hash = target.path & 0xffffffff
+                prop, _ = TRANSFORM_BINDINGS.get(target.attribute, (None, 1))
+                custom_types = PACKED_EULER_MODES if prop == "rotation_euler" else (0,)
+                key = (path_hash, target.attribute)
+                if (kind != 4 or target.isPPtrCurve or target.isIntCurve or target.script
+                        or prop is None or target.customType not in custom_types
+                        or paths[path_hash] or key in unbound):
+                    break
+                unbound[key] = {"path_hash": f"0x{path_hash:08x}", "attribute": target.attribute,
+                                "custom_type": target.customType, "property": prop}
+            else:
+                if unbound:
+                    raise UnboundPackedTake(clip.m_Name, list(unbound.values()))
+
         curves, edges, targets = [], [], set()
         for target, keys in decoded:
             kind = target.typeID or target.classID
             path_hash = target.path & 0xffffffff
+            if kind == 95:
+                # Unity ClassID identifies the component, not the runtime property.
+                raise Hold(f"Clip {clip.m_Name!r} has unsupported packed binding class 95 (Animator), "
+                           f"attribute {target.attribute}, path 0x{path_hash:08x}, custom type "
+                           f"{target.customType}; Unity runtime target and playback are not verified")
             if kind not in {1, 4, 137} or target.isPPtrCurve or target.isIntCurve or target.script:
                 raise Hold(f"Clip {clip.m_Name!r} has unsupported packed binding class {kind}, "
                            f"attribute {target.attribute}, path 0x{path_hash:08x}")
@@ -949,6 +1059,29 @@ class Package:
             ],
         })
 
+    def decorative_shadow_previews(self, renderers, lod_groups):
+        if not self.shadow_candidates:
+            return []
+        reasons = []
+        lod_ids = {rid for group in lod_groups for level in group["levels"] for rid in level["renderer_ids"]}
+        bone_ids = {edge["to"] for edge in self.edges
+                    if edge["link"] == "root_bone" or edge["link"].startswith("bone[")}
+        # Unsupported animation or behaviours may point to the candidate without
+        # a complete binding graph. Do not read scripts or guess what they control.
+        safe = (not self.issues and not self.animators and not self.legacy and not self.has_scripted_components
+                and any(item["enabled"] for item in renderers))
+        for node_id, renderer_id, reason in self.shadow_candidates:
+            node = self.nodes[node_id]
+            owner = self.refs[node["game_object"]]
+            renderer = self.refs[renderer_id]
+            label = (f"{owner['file']} ShadowPlane GameObject PathID {owner['path_id']} "
+                     f"MeshRenderer PathID {renderer['path_id']}")
+            if not safe or renderer_id in lod_ids or node_id in bone_ids:
+                self.issues.append(f"{label}: {reason}")
+            else:
+                reasons.append(f"{label}: omitted the isolated decorative renderer: {reason}")
+        return reasons
+
     def extract(self, root):
         game_object = self.graph.resolve(self.graph.get(root).m_GameObject, "GameObject")
         self.link(game_object, "transform", root)
@@ -965,7 +1098,11 @@ class Package:
         if (any(b["path"] == "activation" for c in self.actions for b in c["curves"])
                 and rendered and not any(r["enabled"] for r in rendered)):
             self.issues.append("Activation asset has no initially visible source renderer for the thumbnail")
-        preview_reasons = []
+        preview_reasons = self.decorative_shadow_previews(rendered, lod_groups)
+        for take in self.omitted_source_actions:
+            ref, owner = take["source"], take["owner_component"]
+            preview_reasons.append(f"{ref['file']} PathID {ref['path_id']} not exported "
+                                   f"(Animator PathID {owner['path_id']} in {owner['file']}): {take['reason']}")
         for group in lod_groups:
             if group.get("effect_renderer_ids"):
                 continue
@@ -1014,6 +1151,8 @@ class Package:
         }
         if self.held_actions:
             data["held_actions"] = self.held_actions
+        if self.omitted_source_actions:
+            data["omitted_source_actions"] = self.omitted_source_actions
         if self.effects:
             data["effects"] = self.effects
         if lod_groups:
@@ -1311,6 +1450,15 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
     def selected(entry):
         return not term or term in " ".join([entry["name"], *entry["container"]]).casefold()
 
+    def filter_read_error(reader, exc):
+        ref = graph.reference(reader)
+        graph.input_diagnostics.append({
+            "source": ref["file"], "code": "incomplete_unity_filter_discovery",
+            "reason": f"--only could not determine a match for {ref['class']} PathID "
+                      f"{ref['path_id']}: {error_text(exc)}",
+            "evidence": ref,
+        })
+
     # Find matching object records before selecting roots. Mesh and clip names often
     # differ from the name of the owning GameObject or Animator.
     selection = {"Mesh": set(), "AnimationClip": set()}
@@ -1321,8 +1469,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 try:
                     if selected(graph.object_record(reader)):
                         selection[kind].add(id(reader))
-                except DISCOVERY_READ_ERRORS:
-                    continue
+                except DISCOVERY_READ_ERRORS as exc:
+                    filter_read_error(reader, exc)
 
     for reader in readers:
         if reader.type.name not in {"Transform", "RectTransform"}:
@@ -1367,6 +1515,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entry = entry | {"lod_groups": spec["lod_groups"]}
             if spec["preview_reasons"]:
                 entry = entry | {"preview_reasons": spec["preview_reasons"]}
+            if spec.get("omitted_source_actions"):
+                entry = entry | {"omitted_source_actions": spec["omitted_source_actions"]}
             clip_ids.update(package.used_clips)
             if package.issues:
                 if spec["actions"] or spec.get("held_actions"):
@@ -1388,6 +1538,10 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
             if matched:
                 fallback = entry or graph.object_record(reader, f"Transform {reader.path_id}")
                 entries.append(fallback | {"status": "HOLD", "reasons": [error_text(exc)]})
+            elif isinstance(exc, DISCOVERY_READ_ERRORS):
+                filter_read_error(reader, exc)
+            else:
+                raise
 
     for reader in readers:
         kind = reader.type.name
@@ -1425,4 +1579,6 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
         "inventory": dict(Counter(reader.type.name for reader in readers)),
         "unity_versions": sorted({str(serial.unity_version) for serial in graph.sources}),
         "errors": graph.errors,
+        "input_diagnostics": [item for item in graph.input_diagnostics
+                              if not selected_file or item["source"] == selected_file],
     }

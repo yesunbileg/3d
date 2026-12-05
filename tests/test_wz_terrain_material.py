@@ -114,7 +114,7 @@ def test_compiled_terrain_serialized_shader_controls_preview(tmp_path, monkeypat
         assert panel["retained_textures"]["_SecondTex"]["offset"] == [.125, .25]
 
 
-def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp_path):
+def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp_path, required_blender):
     import json
     import os
     from pathlib import Path
@@ -122,11 +122,7 @@ def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp
 
     from PIL import Image
 
-    from gametoblend.isolation import blender_executable
-
-    executable = blender_executable()
-    if executable is None:
-        pytest.skip("Blender not installed")
+    executable = required_blender
     texture = Image.new("RGBA", (16, 16))
     for y in range(16):
         for x in range(16):
