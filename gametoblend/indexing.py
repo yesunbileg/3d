@@ -11,6 +11,8 @@ from .pipeline import ADAPTERS, package_source_files
 
 
 ROUTES = (
+    (("light pathid",),
+     "light_fidelity", "UnityPy", "Compare source color, intensity, transform and on/off state against Unity and Blender."),
     (("particlesystemrenderer", "linerenderer", "trailrenderer"),
      "effect_fidelity", "UnityPy", "Resolve effect materials and compare source timing, size, and color."),
     (("mecanim", "animator", "avatar", "clip ", "binding to a converted asset"),

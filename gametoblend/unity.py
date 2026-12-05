@@ -24,7 +24,7 @@ UNSUPPORTED_RENDERERS = {
     "BillboardRenderer", "TilemapRenderer", "SpriteShapeRenderer", "Terrain",
     "CanvasRenderer", "VisualEffect",
 }
-SELECTABLE_RENDERERS = RENDERERS | EFFECT_RENDERERS | UNSUPPORTED_RENDERERS
+SELECTABLE_COMPONENTS = RENDERERS | EFFECT_RENDERERS | UNSUPPORTED_RENDERERS | {"Light"}
 FILE_TYPES = {"Texture2D": "Textures", "Sprite": "UI", "Font": "Fonts", "AudioClip": "Audio"}
 UNSUPPORTED_TYPES = {"Texture2DArray": "Textures", "Cubemap": "Textures", "TerrainData": "Environments"}
 
@@ -198,6 +198,7 @@ class Package:
         self.images = {}
         self.actions = []
         self.effects = []
+        self.lights = []
         self.lod_components = []
         self.lod_renderers = set()
         self.lod_effect_owners = {}
@@ -371,6 +372,22 @@ class Package:
                 self.effects.append(effect)
                 self.issues.extend(f"{obj.m_Name} {kind} PathID {comp.path_id}: {reason}"
                                    for reason in effect["reasons"])
+            elif kind == "Light":
+                label = f"{obj.m_Name} Light PathID {comp.path_id}"
+                try:
+                    light = self.require_owner(comp, game_object)
+                    if not all(map(math.isfinite, (light.m_Intensity, light.m_Range))):
+                        raise Hold("Source Light intensity or range is not finite")
+                    self.link(game_object, "light_component", comp)
+                    self.lights.append({
+                        "source": self.graph.reference(comp), "owner": self.graph.reference(game_object),
+                        "transform": uid, "type": int(light.m_Type), "color": values(light.m_Color, "rgba"),
+                        "intensity": light.m_Intensity, "range": light.m_Range,
+                        "enabled_component": bool(light.m_Enabled), "active_in_hierarchy": node["active"],
+                    })
+                    self.issues.append(f"{label}: Unity lighting and runtime on/off are not verified")
+                except Exception as exc:
+                    self.issues.append(f"{label}: {error_text(exc)}")
             elif kind == "LODGroup":
                 self.lod_components.append((comp, game_object, uid))
             elif kind in UNSUPPORTED_RENDERERS:
@@ -1073,7 +1090,7 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 if not matched:
                     matched = selected(graph.object_record(gm))
                 components = cache.components(gm)
-                useful |= any(comp.type.name in SELECTABLE_RENDERERS for comp in components)
+                useful |= any(comp.type.name in SELECTABLE_COMPONENTS for comp in components)
                 if not matched and any(selection.values()):
                     matched = cache.has_selected_dependency(components, selection)
                 stack.extend(graph.resolve(child) for child in transform.m_Children or [])
@@ -1084,6 +1101,8 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
             spec = package.extract(reader)
             if package.effects:
                 entry = entry | {"effects": package.effects}
+            if package.lights:
+                entry = entry | {"source_lights": package.lights}
             if spec.get("lod_groups"):
                 entry = entry | {"lod_groups": spec["lod_groups"]}
             if spec["preview_reasons"]:
@@ -1130,10 +1149,11 @@ def extract(root, stage, detected, only=None, selected_file=None, *, index_only=
                 entries.append(entry | {"status": "INDEXED"})
             elif kind == "GameObject":
                 comps = cache.components(reader)
-                if any(r.type.name in SELECTABLE_RENDERERS for r in comps) and not any(
+                if any(r.type.name in SELECTABLE_COMPONENTS for r in comps) and not any(
                     id(r) in traversed for r in comps if r.type.name in {"Transform", "RectTransform"}
                 ):
-                    entries.append(entry | {"status": "HOLD", "reasons": ["Renderer is outside a verified Transform hierarchy"]})
+                    kind = "Renderer" if any(r.type.name in SELECTABLE_COMPONENTS - {"Light"} for r in comps) else "Light"
+                    entries.append(entry | {"status": "HOLD", "reasons": [f"{kind} is outside a verified Transform hierarchy"]})
         except Exception as exc:
             fallback = graph.object_record(reader, f"{kind} {reader.path_id}", FILE_TYPES.get(kind))
             entries.append(fallback | {"status": "HOLD", "reasons": [error_text(exc)]})
