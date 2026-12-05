@@ -5,3 +5,6 @@ __pycache__/
 /output/
 /work/
 learning/*.db*
+
+# Game inputs belong outside version control.
+/source/
