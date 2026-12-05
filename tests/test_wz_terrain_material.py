@@ -33,7 +33,8 @@ def test_terrain_preview_uses_declared_albedo_and_retains_unmapped_layer():
     material = plan()
     approximation = material["approximation"]
     assert material["tint"] == [0.4528301954269409] * 3 + [1]
-    assert material["base"]["image"] == "_MainTex-color"
+    assert material["base"]["image"] == "_MainTex-packed"
+    assert approximation["base_texture_alpha"] == "not_sampled"
     assert material["metallic"] == 0 and material["roughness"] == .5
     assert material["emission"] is material["opacity"] is None
     assert approximation["color_property"] == "_StandaloneColor"
@@ -107,5 +108,42 @@ def test_compiled_terrain_serialized_shader_controls_preview(tmp_path, monkeypat
         assert panel["approximation"]["color_property"] == "_StandaloneColor"
         assert panel["tint"] == [.375, .5, .625, 1]
         assert panel["emission"] is None
+        assert panel["base"]["image"].endswith("-packed")
+        assert spec["images"][panel["base"]["image"]]["alpha_mode"] == "CHANNEL_PACKED"
         assert panel["retained_textures"]["_SecondTex"]["scale"] == [2, 3]
         assert panel["retained_textures"]["_SecondTex"]["offset"] == [.125, .25]
+
+
+def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp_path):
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+
+    from PIL import Image
+
+    from gametoblend.isolation import blender_executable
+
+    executable = blender_executable()
+    if executable is None:
+        pytest.skip("Blender not installed")
+    texture = Image.new("RGBA", (16, 16))
+    for y in range(16):
+        for x in range(16):
+            texture.putpixel((x, y), (181, 42, 213, 255 if x < 8 else 0))
+    texture.save(tmp_path / "asymmetric.png")
+    material = plan()
+    material["tint"] = (1, 1, 1, 1)  # Isolate RGB sampling from authored tint.
+    (tmp_path / "material.json").write_text(json.dumps(material))
+    script = Path(__file__).with_name("terrain_preview_render.py")
+    run = subprocess.run(
+        [str(executable), "-b", "--factory-startup", "--disable-autoexec",
+         "-t", "1", "--python-exit-code", "73", "--python", str(script), "--", str(tmp_path)],
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-1500:]
+    with Image.open(tmp_path / "reopened.png") as image:
+        opaque, zero_alpha = [image.convert("RGB").getpixel(point) for point in ((16, 32), (48, 32))]
+    assert opaque == zero_alpha
+    assert opaque == pytest.approx((181, 42, 213), abs=1)

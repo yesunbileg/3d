@@ -200,9 +200,10 @@ def plan_material(
     # preserved alpha-independent image variant for albedo too; otherwise
     # Blender may discard RGB under zero alpha or mix dark atlas borders.
     # This does not assert that the Unity shader ignores source alpha.
-    base = ((resolve_texture(texture_slot, "packed") if wz_core_war else resolve_texture(texture_slot))
+    rgb_only_wz_preview = wz_core_war or wz_terrain
+    base = ((resolve_texture(texture_slot, "packed") if rgb_only_wz_preview else resolve_texture(texture_slot))
             if texture_slot in active else None)
-    if approximation and wz_core_war and base:
+    if approximation and rgb_only_wz_preview and base:
         approximation["base_texture_alpha"] = "not_sampled"
     tint = colors.get(color_slot, WHITE)
     opacity = cutout_opacity(shader, combined, keywords, base, tint)
