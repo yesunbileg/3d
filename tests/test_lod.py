@@ -77,7 +77,9 @@ def lod_fixture(tmp_path):
             objects[base + 23] = ("TrailRenderer", {
                 "m_GameObject": ptr(base + 20), "m_Enabled": True, "m_Materials": [ptr(41)],
                 "m_Time": .625, "m_Emitting": True, "m_MinVertexDistance": .125,
-                "m_Parameters": filled(version_tree("LineRenderer"))["m_Parameters"],
+                "m_SortingLayerID": 73, "m_SortingOrder": -3, "m_RendererPriority": 5,
+                "m_CastShadows": 2, "m_ReceiveShadows": 1,
+                "m_Parameters": filled(version_tree("LineRenderer"))["m_Parameters"] | {"shadowBias": .25},
             })
         second = {300: 9999, 500: 113}.get(base, base + 23)
         objects[base + 2] = ("LODGroup", {
@@ -144,6 +146,15 @@ def test_effect_lod_holds_but_preserves_source_links(tmp_path, index_only):
                for reason in trail["reasons"])
     trail_fx, = trail["effects"]
     assert trail_fx["source_properties"]["lifetime"] == .625
+    emitter = trail_fx["source_emitter"]
+    assert emitter["transform"]["path_id"] == "1121"
+    assert emitter["parent_transform"]["path_id"] == "1101"
+    assert emitter["position"] == [-1, 4, 6]
+    assert emitter["rotation_xyzw"] == [0, 0, 0, 1] and emitter["scale"] == [1, 1, 1]
+    assert trail_fx["source_renderer_settings"] == {
+        "sorting_layer_id": 73, "sorting_order": -3, "render_priority": 5,
+        "cast_shadows_mode": 2, "receive_shadows": 1, "shadow_bias": .25,
+    }
     wrong = rows["LOD Particle Wrong Owner"]
     assert wrong["status"] == "HOLD" and "lod_groups" not in wrong
     assert any("PathID 923 declares GameObject PathID 900" in reason for reason in wrong["reasons"])

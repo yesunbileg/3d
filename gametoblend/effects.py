@@ -283,6 +283,22 @@ def capture_effect(package, game_object, reader, node, components, runtime_contr
             raise Hold(f"ParticleSystemRenderer requires Unity simulation for ParticleSystem PathID {source.path_id}: "
                        "runtime seed, emitter poses, particle birth times, and sampled position, remaining lifetime, "
                        f"size and color per particle (enabled source modules: {modules or 'none'})")
+        if kind == "TrailRenderer":
+            # The local frame in the bundle is evidence, not the emitter's time series.
+            effect["source_emitter"] = {
+                "transform": package.refs[node["id"]],
+                "parent_transform": package.refs.get(node["parent"]),
+                "position": node["position"], "rotation_xyzw": node["rotation"], "scale": node["scale"],
+            }
+            settings = {name: raw[key] for name, key in (
+                ("sorting_layer_id", "m_SortingLayerID"), ("sorting_order", "m_SortingOrder"),
+                ("render_priority", "m_RendererPriority"), ("cast_shadows_mode", "m_CastShadows"),
+                ("receive_shadows", "m_ReceiveShadows"),
+            ) if key in raw}
+            parameters = raw.get("m_Parameters") or {}
+            if "shadowBias" in parameters:
+                settings["shadow_bias"] = parameters["shadowBias"]
+            effect["source_renderer_settings"] = settings
         properties = line_parameters(raw)
         effect["source_properties"] = properties
         if kind == "TrailRenderer":

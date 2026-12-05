@@ -14,7 +14,7 @@ from UnityPy.streams import EndianBinaryReader
 from .animation import TRANSFORM_BINDINGS, packed_channels, shape_channels
 from .common import Hold, category, data_hash, dump, error_text, file_hash, safe_name
 from .effects import EFFECT_RENDERERS, capture_effect
-from .materials import WZ_CORE_WAR_SHADERS, material_approximations, plan_material
+from .materials import TYPED_PREVIEW_PROPERTIES, material_approximations, plan_material
 from .textures import write_rgba_half
 
 
@@ -291,7 +291,7 @@ class Package:
         shader = self.graph.get(shader_reader)
         name = getattr(shader.m_ParsedForm, "m_Name", None) or shader.m_Name
         shader_properties = None
-        if name in WZ_CORE_WAR_SHADERS:
+        if name in TYPED_PREVIEW_PROPERTIES:
             props = getattr(getattr(shader.m_ParsedForm, "m_PropInfo", None), "m_Props", None) or []
             shader_properties = {prop.m_Name: prop.m_Type for prop in props}
         properties = material.m_SavedProperties
