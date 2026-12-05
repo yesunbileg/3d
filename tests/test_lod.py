@@ -1,13 +1,16 @@
 """Compiled LODGroups must preserve renderer identity and export only a static preview."""
+import json
 import subprocess
 from math import sqrt
+from pathlib import Path
 
 import pytest
 
 from gametoblend.indexing import source_index
 from gametoblend.isolation import blender_executable
 from gametoblend.learning import METHODS
-from gametoblend.pipeline import run
+from gametoblend.pipeline import install_outputs, run
+from gametoblend.unity import extract
 from tests.fixture import CAB, asset_info, bundle, filled, game_object, material, model, ptr, serialize, transform, vec, version_tree
 
 
@@ -29,6 +32,9 @@ def lod_fixture(tmp_path):
         500: "External LOD Renderer",
         600: "Unordered LOD",
         700: "Unused Unsupported Renderer",
+        800: "Mixed Mesh and Particle LOD",
+        900: "LOD Particle Wrong Owner",
+        1100: "Mixed Mesh and Trail LOD",
     }
     for base, name in cases.items():
         extra = [base + 90] if base == 700 else []
@@ -54,6 +60,20 @@ def lod_fixture(tmp_path):
                 "m_Materials": [ptr(slot) for slot in slots], "m_LightmapIndex": 65535,
                 "m_LightmapIndexDynamic": 65535,
             })
+        if base in {800, 900}:
+            owner = base + 20
+            objects[base + 22] = ("ParticleSystem", filled(version_tree("ParticleSystem"), {
+                "m_GameObject": ptr(owner), "lengthInSec": 4., "playOnAwake": True,
+            }))
+            objects[base + 23] = ("ParticleSystemRenderer", {
+                "m_GameObject": ptr(owner if base == 800 else base), "m_Enabled": True, "m_Materials": [ptr(41)],
+            })
+        if base == 1100:
+            objects[base + 23] = ("TrailRenderer", {
+                "m_GameObject": ptr(base + 20), "m_Enabled": True, "m_Materials": [ptr(41)],
+                "m_Time": .625, "m_Emitting": True, "m_MinVertexDistance": .125,
+                "m_Parameters": filled(version_tree("LineRenderer"))["m_Parameters"],
+            })
         second = {300: 9999, 500: 113}.get(base, base + 23)
         objects[base + 2] = ("LODGroup", {
             "m_GameObject": ptr(100 if base == 400 else group_owner), "m_Enabled": base != 200,
@@ -73,6 +93,57 @@ def lod_fixture(tmp_path):
     })
     path.write_bytes(bundle({CAB: (serialize(objects), 4)}))
     return path
+
+
+@pytest.mark.parametrize("index_only", [True, False], ids=["index", "export"])
+def test_effect_lod_holds_but_preserves_source_links(tmp_path, index_only):
+    source = lod_fixture(tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    result = extract(tmp_path, stage, {"unity-native": [source.name]}, selected_file=source.name, index_only=index_only)
+    rows = {row["name"]: row for row in result["entries"]}
+    mixed = rows["Mixed Mesh and Particle LOD"]
+    assert mixed["status"] == "HOLD"
+    assert "spec" not in mixed
+    assert not mixed.get("preview_reasons")
+    group, = mixed["lod_groups"]
+    assert group["source"]["path_id"] == "802" and group["owner"]["path_id"] == "800"
+    assert [level["screen_relative_height"] for level in group["levels"]] == pytest.approx([.6, .2])
+    deps = mixed["dependencies"]
+    effect_id, = group["effect_renderer_ids"]
+    assert deps[effect_id]["path_id"] == "823" and deps[effect_id]["class"] == "ParticleSystemRenderer"
+    assert [level["renderer_pointers"] for level in group["levels"]] == [
+        [[0, "833"], [0, "813"]], [[0, "823"], [0, "0"]],
+    ]
+    assert group["levels"][1]["renderer_ids"] == [effect_id, None]
+    edges = {(deps[edge["from"]]["path_id"], edge["link"], deps[edge["to"]]["path_id"]) for edge in mixed["edges"]}
+    assert {("802", "lod[1].renderer[0]", "823"), ("823", "particle_system", "822")} <= edges
+    assert any("ParticleSystemRenderer PathID 823" in reason and "LODGroup PathID 802" in reason
+               for reason in mixed["reasons"])
+    assert any("Unity simulation for ParticleSystem PathID 822" in reason for reason in mixed["reasons"])
+    trail = rows["Mixed Mesh and Trail LOD"]
+    assert trail["status"] == "HOLD" and "spec" not in trail
+    trail_group, = trail["lod_groups"]
+    trail_id, = trail_group["effect_renderer_ids"]
+    assert trail["dependencies"][trail_id]["class"] == "TrailRenderer"
+    assert trail["dependencies"][trail_id]["path_id"] == "1123"
+    assert trail_group["levels"][1]["renderer_pointers"] == [[0, "1123"], [0, "0"]]
+    assert any("LODGroup PathID 1102" in reason and "LOD-controlled effect playback is unsupported" in reason
+               for reason in trail["reasons"])
+    trail_fx, = trail["effects"]
+    assert trail_fx["source_properties"]["lifetime"] == .625
+    wrong = rows["LOD Particle Wrong Owner"]
+    assert wrong["status"] == "HOLD" and "lod_groups" not in wrong
+    assert any("PathID 923 declares GameObject PathID 900" in reason for reason in wrong["reasons"])
+
+    assert rows["Verified LOD"]["status"] == ("SOURCE_PASS" if index_only else "BUILD")
+    if not index_only:
+        final = tmp_path / "library"
+        (final / "HOLD").mkdir(parents=True)
+        install_outputs([mixed, trail], final, stage)
+        for held in (mixed, trail):
+            assert json.loads((final / held["report"]).read_text()) == held
+        assert not list(final.rglob("*.blend"))
 
 
 def test_compiled_lod_source_provenance_and_hold(tmp_path):
@@ -122,6 +193,47 @@ def test_compiled_lod_preview_reopen_and_append(tmp_path, recipe):
         assert row["status"] == "PREVIEW", (name, row.get("reasons"))
         assert {"lod_source_metadata", "lod_static_visibility", "preview_center"} <= set(row["qa"])
         assert (library / row["file"]).is_file()
+    check_round_trip(tmp_path, {name: library / rows[name]["file"]
+                                for name in ("Verified LOD", "Disabled LOD Group")})
+
+
+@pytest.mark.parametrize("recipe", list(METHODS))
+def test_synthetic_lod_worker_round_trip(tmp_path, recipe):
+    """Call only the Blender worker with our generated fixture, not user assets."""
+    source = lod_fixture(tmp_path)
+    stage = tmp_path / "worker"
+    (stage / "candidates").mkdir(parents=True)
+    rows = extract(tmp_path, stage, {"unity-native": [source.name]},
+                   selected_file=source.name)["entries"]
+    controls = {row["name"]: row for row in rows if row["name"] in
+                {"Verified LOD", "Disabled LOD Group"}}
+    assert len(controls) == 2 and all(r["status"] == "BUILD" for r in controls.values())
+    for row in rows:
+        if row["name"] in {"Mixed Mesh and Particle LOD", "Mixed Mesh and Trail LOD"}:
+            assert row["status"] == "HOLD" and "spec" not in row
+    jobs = [{"id": row["id"], "spec": row["spec"], "recipe": recipe,
+             "catalog": "cc09e47e-7ae1-4a2c-a6f7-dde4d871a3cc"}
+            for row in controls.values()]
+    (stage / "jobs.json").write_text(json.dumps(jobs))
+    worker = Path(__file__).resolve().parents[1] / "gametoblend" / "blender_worker.py"
+    result = subprocess.run(
+        [blender_executable(), "--background", "--threads", "2", "--factory-startup",
+         "--disable-autoexec", "--python-exit-code", "90", "--python", str(worker),
+         "--", str(stage), "jobs.json", "outcomes.json"],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    outcomes = {r["id"]: r for r in json.loads((stage / "outcomes.json").read_text())}
+    assert set(outcomes) == {row["id"] for row in controls.values()}
+    for row in outcomes.values():
+        assert "error" not in row, row
+        assert {"lod_source_metadata", "lod_static_visibility", "preview_center"} <= set(row["checks"])
+        assert (stage / row["preview"]).is_file()
+    check_round_trip(tmp_path, {name: stage / outcomes[row["id"]]["file"]
+                                for name, row in controls.items()})
+
+
+def check_round_trip(tmp_path, files):
     sample = tmp_path / "inspect_lod.py"
     sample.write_text(r"""
 import json
@@ -201,11 +313,11 @@ if mode == "reopen":
 print("LOD round-trip PASS", mode, name)
 """)
     blender = blender_executable()
-    for name in ("Verified LOD", "Disabled LOD Group"):
+    for name, path in files.items():
         for mode in ("reopen", "append"):
             result = subprocess.run(
                 [blender, "--background", "--threads", "2", "--factory-startup", "--disable-autoexec",
-                 "--python-exit-code", "90", "--python", str(sample), "--", mode, str(library / rows[name]["file"]), name],
+                 "--python-exit-code", "90", "--python", str(sample), "--", mode, str(path), name],
                 capture_output=True, text=True, timeout=90,
             )
             assert result.returncode == 0, result.stdout + result.stderr
