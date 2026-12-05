@@ -1053,6 +1053,10 @@ def check(condition, statement):
         raise Hold(statement)
 
 
+def linked_from(target, output):
+    return len(target.links) == 1 and target.links[0].from_socket == output
+
+
 def verify_texture(nodes, label, binding, images, uv_map):
     tex = nodes[f"Source {label} Texture"]
     mapping = nodes["Source UV Transform" if label == "Base" else f"Source {label} UV Transform"]
@@ -1068,20 +1072,33 @@ def verify_texture(nodes, label, binding, images, uv_map):
           and tex.extension == ("REPEAT" if original["wrap"] == 0 else "EXTEND")
           and tex.interpolation == ("Closest" if original["filter"] == 0 else "Linear"),
           "Source texture color space, wrap or filtering changed")
-    check(close_flat(mapping.inputs["Scale"].default_value, (*binding["scale"], 1))
-          and close_flat(mapping.inputs["Location"].default_value, (*binding["offset"], 0)),
+    check(mapping.bl_idname == "ShaderNodeMapping" and mapping.vector_type == "POINT"
+          and not any(mapping.inputs[name].is_linked for name in ("Scale", "Location", "Rotation"))
+          and close_flat(mapping.inputs["Scale"].default_value, (*binding["scale"], 1))
+          and close_flat(mapping.inputs["Location"].default_value, (*binding["offset"], 0))
+          and close_flat(mapping.inputs["Rotation"].default_value, (0, 0, 0)),
           f"Source {label.lower()} UV transform changed")
-    check(mapping.inputs["Vector"].links[0].from_node.uv_map == uv_map
-          and tex.inputs["Vector"].links[0].from_node == mapping, f"Source {label.lower()} UV input changed")
+    vector = mapping.inputs["Vector"]
+    uv = vector.links[0].from_node if len(vector.links) == 1 else None
+    check(uv is not None and uv.bl_idname == "ShaderNodeUVMap" and uv.uv_map == uv_map
+          and linked_from(vector, uv.outputs["UV"])
+          and linked_from(tex.inputs["Vector"], mapping.outputs["Vector"]),
+          f"Source {label.lower()} UV input changed")
     return tex
 
 
-def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_map):
+def verify_tinted_texture(nodes, label, color, binding, tint_value, images, uv_map, *, rgb_only=False):
     tex = verify_texture(nodes, label, binding, images, uv_map)
     tint = nodes["Source Tint" if label == "Base" else f"Source {label} Tint"]
-    check(color.links[0].from_node == tint and tint.inputs[1].links[0].from_node == tex
-          and tint.blend_type == "MULTIPLY" and tint.inputs[0].default_value == 1
-          and close_flat(tint.inputs[2].default_value, tint_value), f"Source {label.lower()} texture or tint is disconnected")
+    check(tint.bl_idname == "ShaderNodeMixRGB"
+          and linked_from(color, tint.outputs[0]) and linked_from(tint.inputs[1], tex.outputs["Color"])
+          and tint.blend_type == "MULTIPLY" and not tint.use_clamp
+          and not tint.inputs[0].is_linked and tint.inputs[0].default_value == 1
+          and not tint.inputs[2].is_linked and close_flat(tint.inputs[2].default_value, tint_value),
+          f"Source {label.lower()} RGB texture or tint is disconnected")
+    if rgb_only:
+        check(not tex.outputs["Alpha"].is_linked,
+              f"RGB-only preview must not sample source {label.lower()} texture alpha")
 
 
 def verify_opacity(material, shader, spec):
@@ -1168,8 +1185,14 @@ def verify_material(material, spec, images):
                          [spec["metallic"], spec["roughness"]]), "Material parameters changed")
     color = shader.inputs["Color" if spec["unlit"] else "Base Color"]
     uv_map = spec.get("uv_map", "UV0")
+    approximation = spec.get("approximation") or {}
     if spec["base"]:
-        verify_tinted_texture(nodes, "Base", color, spec["base"], spec["tint"], images, uv_map)
+        rgb_only = approximation.get("base_texture_alpha") == "not_sampled"
+        verify_tinted_texture(nodes, "Base", color, spec["base"], spec["tint"], images, uv_map,
+                              rgb_only=rgb_only)
+        if rgb_only:
+            check(not shader.inputs["Alpha"].is_linked and shader.inputs["Alpha"].default_value == 1,
+                  "RGB-only preview must remain opaque")
     else:
         check(not color.is_linked and close_flat(color.default_value, spec["tint"]), "Material color changed")
     emission = spec.get("emission")
@@ -1179,7 +1202,9 @@ def verify_material(material, spec, images):
         check(math.isclose(shader.inputs["Emission Strength"].default_value, strength, rel_tol=1e-6, abs_tol=TOL),
               "Source emission strength changed")
         if emission["texture"]:
-            verify_tinted_texture(nodes, "Emission", socket, emission["texture"], tint, images, uv_map)
+            rgb_only = approximation.get("emission", {}).get("preview_texture_alpha") == "not_sampled"
+            verify_tinted_texture(nodes, "Emission", socket, emission["texture"], tint, images, uv_map,
+                                  rgb_only=rgb_only)
         else:
             check(not socket.is_linked and close_flat(socket.default_value, tint), "Source emission color changed")
     verify_surface_inputs(nodes, shader, spec, images, uv_map)

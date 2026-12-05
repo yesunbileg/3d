@@ -139,7 +139,8 @@ def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp
     run = subprocess.run(
         [str(executable), "-b", "--factory-startup", "--disable-autoexec",
          "-t", "1", "--python-exit-code", "73", "--python", str(script), "--", str(tmp_path)],
-        env={**os.environ, "HOME": str(tmp_path)},
+        env={**os.environ, "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache"),
+             "XDG_CONFIG_HOME": str(tmp_path / "config")},
         capture_output=True, text=True, timeout=60,
     )
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-1500:]
@@ -147,3 +148,12 @@ def test_terrain_preview_rgb_survives_packing_reopen_and_an_alpha_zero_texel(tmp
         opaque, zero_alpha = [image.convert("RGB").getpixel(point) for point in ((16, 32), (48, 32))]
     assert opaque == zero_alpha
     assert opaque == pytest.approx((181, 42, 213), abs=1)
+    differences = json.loads((tmp_path / "validation.json").read_text())
+    assert differences == {
+        "alpha_instead_of_rgb": "Source base RGB texture or tint is disconnected",
+        "unexpected_opacity": "RGB-only preview must not sample source base texture alpha",
+        "dynamic_tint_factor": "Source base RGB texture or tint is disconnected",
+        "unverified_secondary_connection": "Unmapped source texture '_SecondTex' must not imply a verified shader connection",
+        "vector_instead_of_point_uv": "Source base UV transform changed",
+        "unexpected_uv_rotation": "Source base UV transform changed",
+    }
