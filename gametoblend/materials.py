@@ -85,6 +85,10 @@ def plan_material(
     wz_core_war = shader == WZ_CORE_WAR and WZ_CORE_WAR_PROPERTIES.items() <= (shader_properties or {}).items()
     if wz_core_war:
         texture_slot, color_slot = "_MainTex", "_StandaloneColor"
+    elif preview and shader == WZ_CORE_WAR:
+        # The saved material can contain stale Standard slots. Do not present
+        # those as WzCoreWar's color and emission without typed shader evidence.
+        raise Hold(f"Material {label!r}: WzCoreWar preview requires verified shader property declarations")
     active = {key: slot for key, slot in textures.items() if slot["reference"] is not None}
     combined = floats | ints
     reasons = []

@@ -86,7 +86,7 @@ Synthetic шалгалт (өөрийн game asset ашиглахгүй):
 
 ## Ойролцоо material
 
-GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ.
+GUI дээр **Ойролцоо material** сонгох эсвэл CLI-д `--material-preview` нэмнэ. Эх файлын танигдах өнгө, base texture, metallic болон smoothness-ийг Blender-ийн Principled BSDF-д холбоно. Ойролцоолсон файл `PREVIEW/`-д хадгалагдаж, `asset_index.json`-д ашигласан болон холбоогүй texture slot-ууд бичигдэнэ. `_Color_Tint`, `_ColorTint`, `_Base_Texture` зэрэг property-г танина. Эх tint-тэй emission-ийг Principled BSDF-д өөрийн UV scale, offset, strength-аар холбоно. Дэмжигдсэн Standard болон URP Lit cutout нь эхийн tint alpha, texture alpha, cutoff-ийг ашиглана. Шалгагдаагүй opacity горимыг material-ийн `PREVIEW` тайланд бичнэ. `WzCoreWar`-ийн property төрөл эх shader-ээс батлагдаагүй бол хуучин Standard өнгө, emission-ийг таахгүй, `HOLD` гэж тэмдэглэнэ.
 
 
 ## Unity editor package ба FBX
